@@ -49,6 +49,7 @@ the `/data` volume. Stable releases are tagged `X.Y.Z` / `X.Y`, and `latest`
 tracks the newest stable release. Previews use their exact version, such as
 `ghcr.io/spillers-technology/comflow:4.1.1-rc.1`. The optional SIP edge is
 published as `ghcr.io/spillers-technology/comflow-baresip` with the same preview tag.
+The SIP edge package requires registry access from Spillers Technology.
 The `main` image tracks the development branch.
 Configure providers (STT/LLM keys, SIP, auth) via env vars — see
 [Configuration](#configuration). Out of the box it runs with `fake` telephony

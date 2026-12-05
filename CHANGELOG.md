@@ -26,7 +26,7 @@ This release candidate is available through its versioned container tags. Test h
 
 ### Packaging
 
-- The application and the optional baresip SIP edge are both available as versioned container images.
+- The application and the optional baresip SIP edge are both built as versioned container images. The SIP edge package requires registry access from Spillers Technology.
 
 ## [4.1.0] - 2026-10-30
 
