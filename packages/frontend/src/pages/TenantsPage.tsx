@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from 'react'
+import { FormEvent, useEffect, useRef, useState } from 'react'
 import {
   Alert,
   Box,
@@ -9,8 +9,10 @@ import {
   Chip,
   Container,
   Divider,
+  FormControlLabel,
   MenuItem,
   Stack,
+  Switch,
   Table,
   TableBody,
   TableCell,
@@ -53,6 +55,10 @@ export function TenantsPage() {
   const [selectedId, setSelectedId] = useState('')
   const [limits, setLimits] = useState<TenantLimits | null>(null)
 
+  const selectionVersion = useRef(0)
+  const [savingLimits, setSavingLimits] = useState(false)
+  const [outboundChange, setOutboundChange] = useState<boolean>()
+
   async function loadTenants() {
     const result = await getTenants()
     setTenants(result.items)
@@ -65,17 +71,17 @@ export function TenantsPage() {
   }, [isOwner])
 
   async function selectTenant(id: string) {
+    const version = ++selectionVersion.current
     setSelectedId(id)
+    setLimits(null)
+    setOutboundChange(undefined)
     setNotice(null)
-    if (!id) {
-      setLimits(null)
-      return
-    }
+    if (!id) return
     try {
       const result = await getTenantLimits(id)
-      setLimits(result.limits)
+      if (selectionVersion.current === version) setLimits(result.limits)
     } catch (reason) {
-      setError((reason as Error).message)
+      if (selectionVersion.current === version) setError((reason as Error).message)
     }
   }
 
@@ -113,7 +119,9 @@ export function TenantsPage() {
   }
 
   async function handleSaveLimits() {
-    if (!selectedId || !limits) return
+    if (!selectedId || !limits || savingLimits) return
+    const version = selectionVersion.current
+    setSavingLimits(true)
     setError(null)
     setNotice(null)
     try {
@@ -122,11 +130,16 @@ export function TenantsPage() {
         maxConcurrentCalls: limits.maxConcurrentCalls,
         includedMinutes: limits.includedMinutes,
         markupBps: limits.markupBps,
+        outboundEnabled: outboundChange !== limits.outboundEnabled ? outboundChange : undefined,
       })
+      if (selectionVersion.current !== version) return
       setLimits(result.limits)
+      setOutboundChange(undefined)
       setNotice('Plan limits saved.')
     } catch (reason) {
-      setError((reason as Error).message)
+      if (selectionVersion.current === version) setError((reason as Error).message)
+    } finally {
+      setSavingLimits(false)
     }
   }
 
@@ -277,7 +290,7 @@ export function TenantsPage() {
                       />
                     </TableCell>
                     <TableCell align="right">
-                      <Button size="small" onClick={() => void selectTenant(tenant.id)}>
+                      <Button size="small" disabled={savingLimits} onClick={() => void selectTenant(tenant.id)}>
                         Limits
                       </Button>
                       <Button size="small" onClick={() => void toggleStatus(tenant)}>
@@ -301,6 +314,7 @@ export function TenantsPage() {
               <Stack spacing={2}>
                 <TextField
                   select
+                  disabled={savingLimits}
                   label="Tenant"
                   value={selectedId}
                   onChange={event => void selectTenant(event.target.value)}
@@ -355,8 +369,20 @@ export function TenantsPage() {
                     fullWidth
                   />
                 </Stack>
+                <FormControlLabel
+                  control={<Switch
+                    disabled={savingLimits}
+                    checked={outboundChange ?? limits.outboundEnabled}
+                    onChange={event => setOutboundChange(event.target.checked)}
+                  />}
+                  label="Allow outbound calls"
+                />
+                <Typography variant="body2" color="text.secondary">
+                  Changing approval cancels queued calls for this tenant.
+                </Typography>
                 <Button
                   variant="contained"
+                  disabled={savingLimits}
                   onClick={() => void handleSaveLimits()}
                   sx={{ alignSelf: 'flex-start' }}
                 >

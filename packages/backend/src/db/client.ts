@@ -288,6 +288,10 @@ addColumnIfMissing('calls', 'synced_ticket_provider', 'TEXT')
 addColumnIfMissing('calls', 'synced_at', 'TEXT')
 addColumnIfMissing('scheduled_calls', 'message_prompt_id', 'TEXT')
 addColumnIfMissing('scheduled_calls', 'question_prompt_id', 'TEXT')
+// NULL applies the deployment default. An explicit owner decision wins.
+addColumnIfMissing('tenant_limits', 'outbound_enabled', 'INTEGER CHECK (outbound_enabled IN (0, 1))')
+addColumnIfMissing('tenant_limits', 'outbound_revision', 'INTEGER NOT NULL DEFAULT 0')
+addColumnIfMissing('scheduled_calls', 'outbound_revision', 'INTEGER NOT NULL DEFAULT 0')
 addColumnIfMissing('calls', 'mailbox_id', 'TEXT')
 addColumnIfMissing('calls', 'email_notified_at', 'TEXT')
 // Snapshot of the operator who reviewed/assigned the call (display name or email).

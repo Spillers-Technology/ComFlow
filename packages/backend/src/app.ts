@@ -52,6 +52,7 @@ import { apiKeyRepository } from './repositories/apiKeyRepository.js'
 import { auditRepository } from './repositories/auditRepository.js'
 import { userRepository } from './repositories/userRepository.js'
 import { accessService } from './services/accessService.js'
+import { assertCanManageUser } from './lib/userGuards.js'
 import { toApiUser } from './services/authService.js'
 
 export type ComFlowApp = Express & {
@@ -156,7 +157,7 @@ export function createApp(): ComFlowApp {
         return scheduledCallService.list(user.tenantId)
       },
       create(user, input) {
-        return scheduledCallService.create(input as never, user.tenantId)
+        return scheduledCallService.create(input as never, user)
       },
       cancel(user, id) {
         return scheduledCallService.cancel(id, user.tenantId)
@@ -220,6 +221,7 @@ export function createApp(): ComFlowApp {
           password: string
           role: User['role']
         }
+        assertCanManageUser(user, undefined, userInput.role)
         if (userRepository.getByEmail(userInput.email)) {
           throw new HttpError(409, 'A user with that email already exists.')
         }
@@ -239,6 +241,7 @@ export function createApp(): ComFlowApp {
         if (!existing || existing.tenantId !== user.tenantId) {
           throw new HttpError(404, 'User not found.')
         }
+        assertCanManageUser(user, existing.role, patch.role)
         if (
           patch.role === 'member' &&
           existing.role === 'admin' &&
@@ -253,6 +256,7 @@ export function createApp(): ComFlowApp {
         if (!existing || existing.tenantId !== user.tenantId) {
           throw new HttpError(404, 'User not found.')
         }
+        assertCanManageUser(user, existing.role)
         db.transaction(() => {
           userRepository.replacePassword(id, hashPassword(password))
           const apiKeysRevoked = apiKeyRepository.removeAllForUser(id)
@@ -269,6 +273,7 @@ export function createApp(): ComFlowApp {
         if (!existing || existing.tenantId !== currentUser.tenantId) {
           throw new HttpError(404, 'User not found.')
         }
+        assertCanManageUser(currentUser, existing.role)
         if (currentUser.id === id) {
           throw new HttpError(400, 'You cannot delete your own account.')
         }

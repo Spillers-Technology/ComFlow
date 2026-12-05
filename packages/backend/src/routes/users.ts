@@ -5,6 +5,7 @@ import {
   UpdateUserRequestSchema,
   User,
 } from '../../../shared/src/index.js'
+import { assertCanManageUser } from '../lib/userGuards.js'
 import { HttpError } from '../lib/errors.js'
 import { db } from '../db/client.js'
 import { asyncHandler, parseBody } from '../lib/http.js'
@@ -44,6 +45,7 @@ export function createUsersRouter() {
     asyncHandler((request, response) => {
       const current = response.locals.user as User
       const input = parseBody(CreateUserRequestSchema, request.body)
+      assertCanManageUser(current, undefined, input.role)
       if (userRepository.getByEmail(input.email)) {
         throw new HttpError(409, 'A user with that email already exists.')
       }
@@ -66,6 +68,7 @@ export function createUsersRouter() {
       const existing = requireUserInTenant(id, current.tenantId)
 
       const input = parseBody(UpdateUserRequestSchema, request.body)
+      assertCanManageUser(current, existing.role, input.role)
       // Don't let the tenant's last admin be demoted out of existence.
       if (
         input.role === 'member' &&
@@ -85,6 +88,7 @@ export function createUsersRouter() {
       const current = response.locals.user as User
       const id = requireParam(request.params.id, 'User id')
       const existing = requireUserInTenant(id, current.tenantId)
+      assertCanManageUser(current, existing.role)
       const input = parseBody(ResetPasswordRequestSchema, request.body)
       db.transaction(() => {
         userRepository.replacePassword(id, hashPassword(input.password))
@@ -107,6 +111,7 @@ export function createUsersRouter() {
       const id = requireParam(request.params.id, 'User id')
       const existing = requireUserInTenant(id, current.tenantId)
 
+      assertCanManageUser(current, existing.role)
       if (current.id === id) {
         throw new HttpError(400, 'You cannot delete your own account.')
       }

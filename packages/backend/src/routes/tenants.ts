@@ -13,6 +13,7 @@ import { slugify } from '../lib/slug.js'
 import { db } from '../db/client.js'
 import { requireOwner } from '../middleware/requireOwner.js'
 import { auditRepository } from '../repositories/auditRepository.js'
+import { scheduledCallRepository } from '../repositories/scheduledCallRepository.js'
 import { tenantLimitsRepository } from '../repositories/tenantLimitsRepository.js'
 import { tenantRepository } from '../repositories/tenantRepository.js'
 import { userRepository } from '../repositories/userRepository.js'
@@ -117,7 +118,24 @@ export function createTenantsRouter() {
         throw new HttpError(404, 'Tenant not found.')
       }
       const input = parseBody(UpdateTenantLimitsRequestSchema, request.body)
-      response.json({ limits: tenantLimitsRepository.update(id, input) })
+      const limits = db.transaction(() => {
+        const previous = tenantLimitsRepository.outboundPolicy(id)
+        const updated = tenantLimitsRepository.update(id, input)
+        if (input.outboundEnabled !== undefined) {
+          const current = tenantLimitsRepository.outboundPolicy(id)
+          if (previous.revision !== current.revision) {
+            const canceled = scheduledCallRepository.cancelStaleApprovals(id, current.revision)
+            auditRepository.record({
+              actor: (response.locals.user as User).id,
+              action: current.enabled ? 'outbound.enable' : 'outbound.disable',
+              tenantId: id,
+              detail: { canceled, via: 'tenants-api' },
+            })
+          }
+        }
+        return updated
+      })()
+      response.json({ limits })
     })
   )
 

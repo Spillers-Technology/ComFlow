@@ -317,6 +317,36 @@ orgs, set plan limits and markup, suspend/activate) or over the REST API (see
 `scripts/`). Public signup is off by default and is safe to expose only after the
 hosted checklist in the paid-user runbook passes.
 
+### Authorizing outbound calls
+
+On installations with authentication enabled, outbound starts disabled for every
+tenant, including existing, verified, and funded tenants. A platform owner can
+open **Tenants → Limits**, enable **Allow outbound calls**, and save. The owner
+API accepts `{"outboundEnabled":true}` or `{"outboundEnabled":false}` at
+`PATCH /api/tenants/:id/limits`. The change appears in the tenant audit log
+with its actor and the number of queued calls canceled. Plan changes and wallet
+top-ups preserve the owner's decision.
+
+An open-mode self-host with exactly one tenant and public signup disabled can
+use its own trunk by default. An explicit tenant decision overrides this
+default. A self-host using local authentication or SSO needs the one-time
+owner grant. Closing public signup on an authenticated host never grants access.
+
+The SQLite migration adds a nullable `tenant_limits.outbound_enabled` flag and
+two revision counters, `tenant_limits.outbound_revision` and
+`scheduled_calls.outbound_revision`.
+Existing jobs start at revision zero. The worker checks approval before speech
+synthesis and again before dialing. Changing the decision cancels pending jobs
+and invalidates jobs still preparing audio, even after a subsequent grant.
+Calls already handed to the carrier may finish. Inspect call status and
+schedule a new call if the tenant is approved and the call is still wanted.
+
+For deployment, stop the old worker before the upgraded worker takes over
+and retain a consistent SQLite backup. Older binaries ignore the new columns
+and can dial without consulting approval. Block outbound at the carrier or
+keep the SIP edge disconnected before reverting to an older binary. The
+additive migration can remain in place.
+
 ## Security and public-repository hygiene
 
 Never commit `.env`, SIP registration files, SQLite databases/WAL files, private
