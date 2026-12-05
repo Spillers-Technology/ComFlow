@@ -341,6 +341,10 @@ and invalidates jobs still preparing audio, even after a subsequent grant.
 Calls already handed to the carrier may finish. Inspect call status and
 schedule a new call if the tenant is approved and the call is still wanted.
 
+Scheduled calls can use audio prompts owned by the scheduling tenant. The
+worker rejects existing jobs that reference another tenant's prompt. If an
+uploaded prompt was deleted, the worker can still use saved text for that segment.
+
 For deployment, stop the old worker before the upgraded worker takes over
 and retain a consistent SQLite backup. Older binaries ignore the new columns
 and can dial without consulting approval. Block outbound at the carrier or

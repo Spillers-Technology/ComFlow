@@ -76,6 +76,9 @@ export class ScheduledCallService {
     }
     const { tenantId } = user
     const outboundRevision = this.assertCanCall(tenantId)
+    for (const promptId of [input.messageAudioPromptId, input.questionAudioPromptId]) {
+      if (promptId) this.audioPromptService.getAudio(promptId, tenantId)
+    }
     const record = scheduledCallRepository.create({
       outboundRevision,
       toNumber: input.toNumber,
@@ -169,6 +172,7 @@ export class ScheduledCallService {
       // a dispute may have frozen the tenant after this job was queued.
       this.assertCanCall(tenantId, record.outboundRevision)
       const messageAudioPath = await this.resolveSegmentAudio(
+        tenantId,
         record.id,
         'message',
         record.messageText,
@@ -176,6 +180,7 @@ export class ScheduledCallService {
       )
       this.assertCanCall(tenantId, record.outboundRevision)
       const questionAudioPath = await this.resolveSegmentAudio(
+        tenantId,
         record.id,
         'question',
         record.questionText,
@@ -261,14 +266,15 @@ export class ScheduledCallService {
    * source is available (validation normally prevents this).
    */
   private async resolveSegmentAudio(
+    tenantId: string,
     id: string,
     kind: 'message' | 'question',
     text: string,
     promptId: string | null
   ): Promise<string | null> {
     if (promptId) {
-      const promptPath = this.audioPromptService.resolveAudioPath(promptId)
-      if (promptPath) return promptPath
+      const prompt = this.audioPromptService.findAudio(promptId, tenantId)
+      if (prompt) return prompt.absolutePath
       // Prompt was deleted — fall back to text if we have any.
     }
     if (!text) return null

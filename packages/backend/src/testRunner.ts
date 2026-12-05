@@ -294,6 +294,83 @@ async function main() {
     }
   })
 
+  await runTest('scheduled calls enforce prompt ownership before queuing and playback', async () => {
+    const { billingRepository } = await import('./repositories/billingRepository.js')
+    const { scheduledCallRepository } = await import('./repositories/scheduledCallRepository.js')
+    const { tenantLimitsRepository } = await import('./repositories/tenantLimitsRepository.js')
+    const { tenantRepository } = await import('./repositories/tenantRepository.js')
+    const { AudioPromptService } = await import('./services/audioPromptService.js')
+    const { ScheduledCallService } = await import('./services/scheduledCallService.js')
+    const tenant = tenantRepository.create({ name: 'Scheduling tenant', slug: 'scheduling-tenant' })
+    const other = tenantRepository.create({ name: 'Other tenant', slug: 'other-tenant' })
+    tenantLimitsRepository.update(tenant.id, { outboundEnabled: true })
+    billingRepository.addCredit(tenant.id, 1000)
+
+    const prompts = new AudioPromptService()
+    const upload = (tenantId: string) => prompts.create({
+      name: 'Synthetic prompt',
+      kind: 'outbound',
+      mimeType: 'audio/wav',
+      audioBase64: createSilentWav().toString('base64'),
+    }, tenantId)
+    const own = await upload(tenant.id)
+    const foreign = await upload(other.id)
+    const actor = { tenantId: tenant.id, emailVerified: true }
+    const input = { toNumber: '+12025550123', scheduledAt: new Date().toISOString() }
+    const text = { messageText: 'Fallback message', questionText: 'Fallback question' }
+    const missingPrompt = { statusCode: 404, message: 'Audio prompt not found.' }
+    const synthesized: string[] = []
+    const played: Array<(string | null)[]> = []
+    const service = new ScheduledCallService({
+      async synthesizeSpeech({ text }) {
+        synthesized.push(text)
+        return { audio: createSilentWav(), mimeType: 'audio/wav', extension: 'wav' }
+      },
+      async transcribeRecording() { throw Error('Unexpected recording') },
+    }, {
+      isConnected: () => true,
+      async placeOutboundCall({ tenantId, messageAudioPath, questionAudioPath }) {
+        assert.equal(tenantId, tenant.id)
+        played.push([messageAudioPath, questionAudioPath])
+        return { status: 'no_answer', providerCallId: 'test-only', recordingPath: null }
+      },
+    }, prompts)
+
+    for (const field of ['messageAudioPromptId', 'questionAudioPromptId'] as const) {
+      assert.throws(() => service.create({ ...input, ...text, [field]: foreign.id }, actor), missingPrompt)
+      assert.throws(() => service.create({ ...input, ...text, [field]: 'missing-prompt' }, actor), missingPrompt)
+    }
+    assert.deepEqual(scheduledCallRepository.list(tenant.id), [])
+
+    const { revision: outboundRevision } = tenantLimitsRepository.outboundPolicy(tenant.id)
+    const legacy = { ...input, ...text, tenantId: tenant.id, outboundRevision }
+    const legacyMessage = scheduledCallRepository.create({ ...legacy, messagePromptId: foreign.id, questionPromptId: own.id })
+    const legacyQuestion = scheduledCallRepository.create({ ...legacy, messagePromptId: own.id, questionPromptId: foreign.id })
+    await service.runDueCalls()
+    assert.deepEqual(played, [])
+    assert.deepEqual(synthesized, [])
+    for (const call of [legacyMessage, legacyQuestion]) {
+      const record = scheduledCallRepository.getById(call.id)
+      assert.equal(record?.status, 'failed')
+      assert.equal(record?.lastError, missingPrompt.message)
+    }
+
+    const promptsForBoth = { messageAudioPromptId: own.id, questionAudioPromptId: own.id }
+    const owned = service.create({ ...input, ...promptsForBoth }, actor)
+    const { absolutePath } = prompts.getAudio(own.id, tenant.id)
+    await service.runDueCalls()
+    assert.equal(scheduledCallRepository.getById(owned.id)?.status, 'no_answer')
+    assert.deepEqual(played, [[absolutePath, absolutePath]])
+    assert.deepEqual(synthesized, [])
+
+    const deleted = service.create({ ...input, ...text, ...promptsForBoth }, actor)
+    await prompts.delete(own.id, tenant.id)
+    await service.runDueCalls()
+    assert.equal(scheduledCallRepository.getById(deleted.id)?.status, 'no_answer')
+    assert.equal(played.length, 2)
+    assert.deepEqual(synthesized, [text.messageText, text.questionText])
+  })
+
   await runTest('env files are loaded without overriding real env vars', async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'comflow-env-'))
     const envPath = path.join(tempDir, '.env')

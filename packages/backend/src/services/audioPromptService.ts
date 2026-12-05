@@ -68,8 +68,16 @@ export class AudioPromptService {
   }
 
   getAudio(id: string, tenantId: string) {
+    const audio = this.findAudio(id, tenantId)
+    if (!audio) throw new HttpError(404, 'Audio prompt not found.')
+    return audio
+  }
+
+  /** A deleted prompt can fall back to text. An existing prompt must belong to the tenant. */
+  findAudio(id: string, tenantId: string) {
     const record = audioPromptRepository.getById(id)
-    if (!record || audioPromptRepository.tenantIdOf(id) !== tenantId) {
+    if (!record) return null
+    if (audioPromptRepository.tenantIdOf(id) !== tenantId) {
       throw new HttpError(404, 'Audio prompt not found.')
     }
     const absolutePath = path.resolve(config.dataDir, record.audioPath)
