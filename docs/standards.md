@@ -10,9 +10,13 @@ work applied on this same branch (see STD-003 and STD-007 below).
 
 ## STD-001 — Orchestrator-driven, adversarially-reviewed development
 
-**not-yet.** STD-001's own scope line lists ComFlow as "not yet proposed." No `docs/dev-process.md`
-or equivalent exists in this repo, and no per-round review log is kept. Not a considered deviation,
-just not adopted yet.
+**Applied to the 4.1.1 release candidate.** An independent Codex Astra review of `b8caa9f`
+checked hosted outbound approval, role boundaries, and scheduled playback. It found that existing
+scheduled prompts also needed tenant ownership checks. A separate implementer added checks at
+schedule and playback in `6e384dc`, with synthetic coverage for other-tenant and deleted prompts.
+The backend suite and production frontend build passed on a bounded Node 20 worker on 10t7.
+Live role reconciliation and competing scheduler processes remain outside this release candidate's
+verification.
 
 ## STD-002 — Pull request template
 

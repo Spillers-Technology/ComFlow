@@ -10,7 +10,7 @@ golden inbox to triage, and pushes the calls worth acting on into
 [![CI](https://github.com/Spillers-Technology/ComFlow/actions/workflows/nodejs-ci.yml/badge.svg)](https://github.com/Spillers-Technology/ComFlow/actions/workflows/nodejs-ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-**Current release: v4.1.0.**
+**Current stable release · v4.1.0.** [ComFlow v4.1.1-rc.1](https://github.com/Spillers-Technology/ComFlow/releases/tag/v4.1.1-rc.1) is available for test environments.
 
 ![ComFlow inbox — voicemails transcribed, extracted, and triaged](docs/assets/screenshots/comflow-inbox.jpg)
 
@@ -45,8 +45,12 @@ docker run -d --name comflow -p 3001:3001 -v comflow-data:/data \
 ```
 
 Open <http://localhost:3001>. Persistent state (SQLite + recordings) lives in
-the `/data` volume. Releases are tagged `X.Y.Z` / `X.Y`; `latest` tracks the
-newest release, while `main` tracks the development branch.
+the `/data` volume. Stable releases are tagged `X.Y.Z` / `X.Y`, and `latest`
+tracks the newest stable release. Previews use their exact version, such as
+`ghcr.io/spillers-technology/comflow:4.1.1-rc.1`. The optional SIP edge is
+published as `ghcr.io/spillers-technology/comflow-baresip` with the same preview tag.
+The SIP edge package requires registry access from Spillers Technology.
+The `main` image tracks the development branch.
 Configure providers (STT/LLM keys, SIP, auth) via env vars — see
 [Configuration](#configuration). Out of the box it runs with `fake` telephony
 and AI providers, so you can click around before wiring anything up.
@@ -316,6 +320,40 @@ Operate the platform from the owner-only **Tenants** page in the UI (onboard
 orgs, set plan limits and markup, suspend/activate) or over the REST API (see
 `scripts/`). Public signup is off by default and is safe to expose only after the
 hosted checklist in the paid-user runbook passes.
+
+### Authorizing outbound calls
+
+On installations with authentication enabled, outbound starts disabled for every
+tenant, including existing, verified, and funded tenants. A platform owner can
+open **Tenants → Limits**, enable **Allow outbound calls**, and save. The owner
+API accepts `{"outboundEnabled":true}` or `{"outboundEnabled":false}` at
+`PATCH /api/tenants/:id/limits`. The change appears in the tenant audit log
+with its actor and the number of queued calls canceled. Plan changes and wallet
+top-ups preserve the owner's decision.
+
+An open-mode self-host with exactly one tenant and public signup disabled can
+use its own trunk by default. An explicit tenant decision overrides this
+default. A self-host using local authentication or SSO needs the one-time
+owner grant. Closing public signup on an authenticated host never grants access.
+
+The SQLite migration adds a nullable `tenant_limits.outbound_enabled` flag and
+two revision counters, `tenant_limits.outbound_revision` and
+`scheduled_calls.outbound_revision`.
+Existing jobs start at revision zero. The worker checks approval before speech
+synthesis and again before dialing. Changing the decision cancels pending jobs
+and invalidates jobs still preparing audio, even after a subsequent grant.
+Calls already handed to the carrier may finish. Inspect call status and
+schedule a new call if the tenant is approved and the call is still wanted.
+
+Scheduled calls can use audio prompts owned by the scheduling tenant. The
+worker rejects existing jobs that reference another tenant's prompt. If an
+uploaded prompt was deleted, the worker can still use saved text for that segment.
+
+For deployment, stop the old worker before the upgraded worker takes over
+and retain a consistent SQLite backup. Older binaries ignore the new columns
+and can dial without consulting approval. Block outbound at the carrier or
+keep the SIP edge disconnected before reverting to an older binary. The
+additive migration can remain in place.
 
 ## Security and public-repository hygiene
 

@@ -3,8 +3,10 @@ import path from 'node:path'
 import {
   CreateScheduledCallRequest,
   ScheduledCall,
+  User,
 } from '../../../shared/src/index.js'
 import { config } from '../config.js'
+import { tenantLimitsRepository } from '../repositories/tenantLimitsRepository.js'
 import { HttpError } from '../lib/errors.js'
 import { assertTenantActive } from '../lib/tenantGuards.js'
 import {
@@ -25,12 +27,14 @@ function toApi(record: ScheduledCallRecord): ScheduledCall {
     providerCallId: _p,
     messagePromptId: _m,
     questionPromptId: _q,
+    outboundRevision: _r,
     ...api
   } = record
   void _a
   void _p
   void _m
   void _q
+  void _r
   return api
 }
 
@@ -45,8 +49,8 @@ export class ScheduledCallService {
   private currentTick: Promise<void> | null = null
 
   constructor(
-    private readonly engineService: EngineService,
-    private readonly telephonyGateway: TelephonyGatewayService,
+    private readonly engineService: Pick<EngineService, 'synthesizeSpeech' | 'transcribeRecording'>,
+    private readonly telephonyGateway: Pick<TelephonyGatewayService, 'isConnected' | 'placeOutboundCall'>,
     private readonly audioPromptService: AudioPromptService,
     private readonly usageService: UsageService = new UsageService(),
     private readonly billingService: BillingService = new BillingService()
@@ -56,10 +60,27 @@ export class ScheduledCallService {
     return scheduledCallRepository.list(tenantId).map(toApi)
   }
 
-  create(input: CreateScheduledCallRequest, tenantId: string): ScheduledCall {
+  private assertCanCall(tenantId: string, expectedRevision?: number): number {
     assertTenantActive(tenantId)
+    const policy = tenantLimitsRepository.outboundPolicy(tenantId)
+    if (!policy.enabled || (expectedRevision !== undefined && expectedRevision !== policy.revision)) {
+      throw new HttpError(403, 'Outbound calling requires current platform owner approval.')
+    }
     this.billingService.assertHasBalance(tenantId)
+    return policy.revision
+  }
+
+  create(input: CreateScheduledCallRequest, user: Pick<User, 'tenantId' | 'emailVerified'>): ScheduledCall {
+    if (user.emailVerified === false) {
+      throw new HttpError(403, 'Verify your email address to continue. Check your inbox for the link.')
+    }
+    const { tenantId } = user
+    const outboundRevision = this.assertCanCall(tenantId)
+    for (const promptId of [input.messageAudioPromptId, input.questionAudioPromptId]) {
+      if (promptId) this.audioPromptService.getAudio(promptId, tenantId)
+    }
     const record = scheduledCallRepository.create({
+      outboundRevision,
       toNumber: input.toNumber,
       scheduledAt: input.scheduledAt,
       messageText: input.messageText ?? '',
@@ -104,7 +125,7 @@ export class ScheduledCallService {
     if (this.timer) return
     this.timer = setInterval(() => {
       if (this.currentTick) return
-      this.currentTick = this.tick().finally(() => {
+      this.currentTick = this.runDueCalls().finally(() => {
         this.currentTick = null
       })
     }, config.telephony.schedulerIntervalSec * 1000)
@@ -118,7 +139,7 @@ export class ScheduledCallService {
     await this.currentTick
   }
 
-  private async tick() {
+  async runDueCalls() {
     // One outbound call at a time — a single SIP UA can't fan out, and serial
     // processing keeps recording correlation unambiguous.
     if (this.running) return
@@ -136,6 +157,7 @@ export class ScheduledCallService {
   }
 
   private async runOne(record: ScheduledCallRecord) {
+    if (!scheduledCallRepository.claim(record.id)) return
     const tenantId = scheduledCallRepository.tenantIdOf(record.id)
     if (!tenantId) {
       scheduledCallRepository.update(record.id, {
@@ -144,29 +166,29 @@ export class ScheduledCallService {
       })
       return
     }
-    scheduledCallRepository.update(record.id, {
-      status: 'in_progress',
-      attempts: record.attempts + 1,
-    })
 
     try {
       // Re-check immediately before TTS/dialing: the wallet may have emptied or
       // a dispute may have frozen the tenant after this job was queued.
-      assertTenantActive(tenantId)
-      this.billingService.assertHasBalance(tenantId)
+      this.assertCanCall(tenantId, record.outboundRevision)
       const messageAudioPath = await this.resolveSegmentAudio(
+        tenantId,
         record.id,
         'message',
         record.messageText,
         record.messagePromptId
       )
+      this.assertCanCall(tenantId, record.outboundRevision)
       const questionAudioPath = await this.resolveSegmentAudio(
+        tenantId,
         record.id,
         'question',
         record.questionText,
         record.questionPromptId
       )
 
+      // No await between this read and the gateway issuing its dial command.
+      this.assertCanCall(tenantId, record.outboundRevision)
       const result = await this.telephonyGateway.placeOutboundCall({
         tenantId,
         toNumber: record.toNumber,
@@ -244,14 +266,15 @@ export class ScheduledCallService {
    * source is available (validation normally prevents this).
    */
   private async resolveSegmentAudio(
+    tenantId: string,
     id: string,
     kind: 'message' | 'question',
     text: string,
     promptId: string | null
   ): Promise<string | null> {
     if (promptId) {
-      const promptPath = this.audioPromptService.resolveAudioPath(promptId)
-      if (promptPath) return promptPath
+      const prompt = this.audioPromptService.findAudio(promptId, tenantId)
+      if (prompt) return prompt.absolutePath
       // Prompt was deleted — fall back to text if we have any.
     }
     if (!text) return null

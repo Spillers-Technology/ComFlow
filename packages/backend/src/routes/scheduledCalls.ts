@@ -33,7 +33,7 @@ export function createScheduledCallsRouter(service: ScheduledCallService) {
     asyncHandler((request, response) => {
       const user = response.locals.user as User
       const input = parseBody(CreateScheduledCallRequestSchema, request.body)
-      const scheduledCall = service.create(input, user.tenantId)
+      const scheduledCall = service.create(input, user)
       response.status(201).json({ scheduledCall })
     })
   )

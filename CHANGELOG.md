@@ -10,13 +10,23 @@ per-version `docs/releases/` notes.
 
 ## [Unreleased]
 
+## [4.1.1-rc.1] - 2026-12-05
+
+This release candidate is available through its versioned container tags. Test hosted upgrades against a copy of the database and keep public signup and carrier traffic disabled while checking existing platform owner assignments. Run a single scheduler during the upgrade.
+
 ### Fixed
 
+- Hosted tenants require approval from a platform owner to schedule and dial outbound calls. The scheduler rechecks approval after audio preparation, and revocation retires jobs queued under the earlier grant.
+- Scheduled calls enforce tenant ownership for message and question audio prompts before queuing and again before playback. Saved text still works when a previously approved prompt has been deleted.
 - OpenAI voicemail extraction no longer fails when the model returns an
   `intent`/`urgency` outside the allowed set (e.g. `callback_request`): the
   allowed values are listed in the prompt and off-list values are coerced to
   `unknown`. Previously the whole extraction (and the admin "Test LLM" check)
   failed for that call.
+
+### Packaging
+
+- The application and the optional baresip SIP edge are both built as versioned container images. The SIP edge package requires registry access from Spillers Technology.
 
 ## [4.1.0] - 2026-10-30
 

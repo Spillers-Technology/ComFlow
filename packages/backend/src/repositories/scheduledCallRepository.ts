@@ -20,12 +20,14 @@ type ScheduledCallRow = {
   provider_call_id: string | null
   attempts: number
   last_error: string | null
+  outbound_revision: number
   tenant_id: string | null
   created_at: string
   updated_at: string
 }
 
 export type ScheduledCallRecord = ScheduledCall & {
+  outboundRevision: number
   answerRecordingPath: string | null
   providerCallId: string | null
   messagePromptId: string | null
@@ -52,6 +54,7 @@ function mapRow(row: ScheduledCallRow): ScheduledCallRecord {
 
   return {
     ...api,
+    outboundRevision: row.outbound_revision,
     answerRecordingPath: row.answer_recording_path,
     providerCallId: row.provider_call_id,
     messagePromptId: row.message_prompt_id,
@@ -68,6 +71,7 @@ export const scheduledCallRepository = {
     messagePromptId: string | null
     questionPromptId: string | null
     tenantId: string
+    outboundRevision: number
   }): ScheduledCallRecord {
     const now = new Date().toISOString()
     const row: ScheduledCallRow = {
@@ -85,6 +89,7 @@ export const scheduledCallRepository = {
       attempts: 0,
       last_error: null,
       tenant_id: input.tenantId,
+      outbound_revision: input.outboundRevision,
       created_at: now,
       updated_at: now,
     }
@@ -94,13 +99,13 @@ export const scheduledCallRepository = {
         id, to_number, scheduled_at, message_text, question_text,
         message_prompt_id, question_prompt_id, status,
         answer_transcript, answer_recording_path, provider_call_id, attempts,
-        last_error, tenant_id, created_at, updated_at
+        last_error, tenant_id, outbound_revision, created_at, updated_at
       )
       VALUES (
         @id, @to_number, @scheduled_at, @message_text, @question_text,
         @message_prompt_id, @question_prompt_id, @status,
         @answer_transcript, @answer_recording_path, @provider_call_id, @attempts,
-        @last_error, @tenant_id, @created_at, @updated_at
+        @last_error, @tenant_id, @outbound_revision, @created_at, @updated_at
       )
     `).run(row)
 
@@ -141,6 +146,21 @@ export const scheduledCallRepository = {
       )
       .all(nowIso) as ScheduledCallRow[]
     return rows.map(mapRow)
+  },
+
+  cancelStaleApprovals(tenantId: string, revision: number): number {
+    return db.prepare(`
+      UPDATE scheduled_calls SET status = 'canceled', last_error = ?, updated_at = ?
+      WHERE tenant_id = ? AND status = 'scheduled' AND outbound_revision <> ?
+    `).run('Outbound approval changed. Schedule a new call after approval.',
+      new Date().toISOString(), tenantId, revision).changes
+  },
+
+  claim(id: string): boolean {
+    return db.prepare(`
+      UPDATE scheduled_calls SET status = 'in_progress', attempts = attempts + 1, updated_at = ?
+      WHERE id = ? AND status = 'scheduled'
+    `).run(new Date().toISOString(), id).changes === 1
   },
 
   update(

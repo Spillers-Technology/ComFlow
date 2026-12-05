@@ -23,6 +23,7 @@ export const TenantLimitsSchema = z.object({
   maxDids: z.number().int(),
   includedMinutes: z.number().int(),
   markupBps: z.number().int(),
+  outboundEnabled: z.boolean(),
 })
 
 export const UsageSummarySchema = z.object({
@@ -38,6 +39,7 @@ export const UpdateTenantLimitsRequestSchema = z
   .object({
     maxConcurrentCalls: z.number().int().min(0).max(1000).optional(),
     maxDids: z.number().int().min(0).max(1000).optional(),
+    outboundEnabled: z.boolean().optional(),
     includedMinutes: z.number().int().min(0).optional(),
     markupBps: z.number().int().min(10000).max(100000).optional(),
   })

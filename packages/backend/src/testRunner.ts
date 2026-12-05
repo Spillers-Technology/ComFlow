@@ -138,6 +138,239 @@ async function runTest(name: string, fn: () => Promise<void>) {
 }
 
 async function main() {
+  await runTest('owner accounts and role grants require the platform owner', async () => {
+    const { assertCanManageUser } = await import('./lib/userGuards.js')
+    const admin = { role: 'admin' } as const
+    const owner = { role: 'owner' } as const
+    assert.throws(() => assertCanManageUser(admin, undefined, 'owner'), /Platform owner/)
+    assert.throws(() => assertCanManageUser(admin, 'admin', 'owner'), /Platform owner/)
+    assert.throws(() => assertCanManageUser(admin, 'owner'), /Platform owner/)
+    assert.throws(() => assertCanManageUser(admin, 'owner', 'member'), /Platform owner/)
+    assert.doesNotThrow(() => assertCanManageUser(admin, 'member', 'admin'))
+    assert.doesNotThrow(() => assertCanManageUser(owner, 'owner', 'owner'))
+    assert.doesNotThrow(() => assertCanManageUser(owner, undefined, 'owner'))
+  })
+
+  await runTest('only the owner can grant outbound to a hosted tenant; revocation retires queued work', async () => {
+    const { config } = await import('./config.js')
+    const { ensurePrimaryTenant } = await getModules()
+    const { userRepository } = await import('./repositories/userRepository.js')
+    const { tenantRepository } = await import('./repositories/tenantRepository.js')
+    const { tenantLimitsRepository } = await import('./repositories/tenantLimitsRepository.js')
+    const { billingRepository } = await import('./repositories/billingRepository.js')
+    const { scheduledCallRepository } = await import('./repositories/scheduledCallRepository.js')
+    const { auditRepository } = await import('./repositories/auditRepository.js')
+    const { apiKeyService } = await import('./services/apiKeyService.js')
+    const previous = { ...config.auth }
+    Object.assign(config.auth, {
+      required: true,
+      sessionSecret: 'outbound-test-session-secret-at-least-32-bytes',
+      mfaEncryptionKey: 'outbound-test-encryption-secret-at-least-32-bytes',
+    })
+    try {
+      const ownerTenant = ensurePrimaryTenant(config.defaultTenant)
+      const customer = tenantRepository.create({ name: 'Customer', slug: 'customer', plan: 'solo' })
+      tenantLimitsRepository.materializeSelfRegistrationPlan(customer.id, 'solo')
+      billingRepository.addCredit(customer.id, 1000)
+      const identity = (role: 'admin' | 'owner', tenantId: string, email: string) => {
+        const user = userRepository.create({
+          role, tenantId, email, displayName: null,
+          passwordHash: null, emailVerified: true, selfRegistered: role === 'admin',
+        })
+        const headers = { Authorization: `Bearer ${apiKeyService.create(user.id, 'test').plaintext}` }
+        return { user, headers }
+      }
+      const admin = identity('admin', customer.id, 'tenant-admin@example.com').headers
+      const operator = identity('owner', ownerTenant, 'owner@example.com')
+      const owner = operator.headers
+      const primaryAdmin = identity('admin', ownerTenant, 'primary-admin@example.com').headers
+      await withServer(async baseUrl => {
+        const editOwnerName = (headers: typeof owner) => requestJson(
+          baseUrl, `/api/users/${operator.user.id}`,
+          { method: 'PATCH', headers, body: JSON.stringify({ displayName: 'Operator' }) }
+        )
+        assert.equal((await editOwnerName(primaryAdmin)).response.status, 403)
+        assert.equal((await editOwnerName(owner)).response.status, 200)
+        const endpoint = `/api/tenants/${customer.id}/limits`
+        const patch = (headers: typeof owner, body: object) =>
+          requestJson(baseUrl, endpoint, { method: 'PATCH', headers, body: JSON.stringify(body) })
+        const input = {
+          toNumber: '+12025550123', scheduledAt: new Date().toISOString(),
+          messageText: 'Message', questionText: 'Question',
+        }
+        const schedule = () => requestJson(baseUrl, '/api/scheduled-calls', {
+          method: 'POST', headers: admin, body: JSON.stringify(input),
+        })
+        const mcp = await fetch(`${baseUrl}/api/mcp`, {
+          method: 'POST',
+          headers: { ...admin, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call',
+            params: { name: 'create_scheduled_call', arguments: input } }),
+        })
+        assert.equal(mcp.status, 200)
+        assert.match(await mcp.text(), /Outbound calling requires current platform owner approval/)
+
+        assert.equal((await patch(admin, { outboundEnabled: true })).response.status, 403)
+        assert.equal((await schedule()).response.status, 403)
+        assert.equal(scheduledCallRepository.list(customer.id).length, 0)
+        assert.equal((await patch(owner, { outboundEnabled: true })).response.status, 200)
+        assert.equal(tenantLimitsRepository.get(ownerTenant).outboundEnabled, false)
+        assert.equal((await schedule()).response.status, 201)
+        assert.equal((await patch(owner, { maxDids: 2 })).response.status, 200)
+        tenantLimitsRepository.materializeSelfRegistrationPlan(customer.id, 'solo')
+        assert.equal((await patch(owner, { outboundEnabled: true })).response.status, 200)
+        assert.equal(scheduledCallRepository.list(customer.id)[0]?.status, 'scheduled')
+        assert.equal((await patch(owner, { outboundEnabled: false })).response.status, 200)
+        assert.equal(scheduledCallRepository.list(customer.id)[0]?.status, 'canceled')
+        assert.equal((await schedule()).response.status, 403)
+        const actions = auditRepository.listByTenant(customer.id)
+        assert.equal(actions.filter(entry => entry.action === 'outbound.enable').length, 1)
+        assert.equal(actions.find(entry => entry.action === 'outbound.disable')?.detail?.canceled, 1)
+      })
+    } finally {
+      Object.assign(config.auth, previous)
+    }
+  })
+
+  await runTest('worker requires current approval before synthesis and dialing, including after reapproval', async () => {
+    const { config } = await import('./config.js')
+    const { ensurePrimaryTenant } = await getModules()
+    const { tenantLimitsRepository } = await import('./repositories/tenantLimitsRepository.js')
+    const { scheduledCallRepository } = await import('./repositories/scheduledCallRepository.js')
+    const { ScheduledCallService } = await import('./services/scheduledCallService.js')
+    const { AudioPromptService } = await import('./services/audioPromptService.js')
+    const tenantId = ensurePrimaryTenant(config.defaultTenant)
+    const previous = { required: config.auth.required, signup: config.selfRegistration.enabled }
+    const actor = { tenantId, emailVerified: true }
+    const input = { toNumber: '+12025550123', scheduledAt: new Date().toISOString(),
+      messageText: 'Message', questionText: 'Question' }
+    let syntheses = 0
+    let dials = 0
+    let revokeDuringQuestion = false
+    const service = new ScheduledCallService({
+      async synthesizeSpeech({ text }) {
+        syntheses++
+        if (text === 'Question' && revokeDuringQuestion) {
+          tenantLimitsRepository.update(tenantId, { outboundEnabled: false })
+          tenantLimitsRepository.update(tenantId, { outboundEnabled: true })
+        }
+        return { audio: Buffer.alloc(0), mimeType: 'audio/wav', extension: 'wav' }
+      },
+      async transcribeRecording() { throw Error('Unexpected recording') },
+    }, {
+      isConnected: () => true,
+      async placeOutboundCall() {
+        dials++
+        return { status: 'no_answer', providerCallId: 'test-only', recordingPath: null }
+      },
+    }, new AudioPromptService())
+    try {
+      config.auth.required = false
+      config.selfRegistration.enabled = false
+      assert.equal(tenantLimitsRepository.get(tenantId).outboundEnabled, true)
+      const selfHosted = service.create(input, actor)
+      config.auth.required = true
+      assert.equal(tenantLimitsRepository.get(tenantId).outboundEnabled, false)
+      await service.runDueCalls()
+      assert.equal(scheduledCallRepository.getById(selfHosted.id)?.status, 'failed')
+      assert.deepEqual([syntheses, dials], [0, 0])
+
+      tenantLimitsRepository.update(tenantId, { outboundEnabled: true })
+      assert.throws(() => service.create(input, { ...actor, emailVerified: false }), /Verify your email/)
+      const revoked = service.create(input, actor)
+      revokeDuringQuestion = true
+      await service.runDueCalls()
+      assert.equal(scheduledCallRepository.getById(revoked.id)?.status, 'failed')
+      assert.deepEqual([syntheses, dials], [2, 0])
+      revokeDuringQuestion = false
+      const granted = service.create(input, actor)
+      await service.runDueCalls()
+      await service.runDueCalls()
+      assert.equal(scheduledCallRepository.getById(granted.id)?.status, 'no_answer')
+      assert.deepEqual([syntheses, dials], [4, 1])
+    } finally {
+      config.auth.required = previous.required
+      config.selfRegistration.enabled = previous.signup
+    }
+  })
+
+  await runTest('scheduled calls enforce prompt ownership before queuing and playback', async () => {
+    const { billingRepository } = await import('./repositories/billingRepository.js')
+    const { scheduledCallRepository } = await import('./repositories/scheduledCallRepository.js')
+    const { tenantLimitsRepository } = await import('./repositories/tenantLimitsRepository.js')
+    const { tenantRepository } = await import('./repositories/tenantRepository.js')
+    const { AudioPromptService } = await import('./services/audioPromptService.js')
+    const { ScheduledCallService } = await import('./services/scheduledCallService.js')
+    const tenant = tenantRepository.create({ name: 'Scheduling tenant', slug: 'scheduling-tenant' })
+    const other = tenantRepository.create({ name: 'Other tenant', slug: 'other-tenant' })
+    tenantLimitsRepository.update(tenant.id, { outboundEnabled: true })
+    billingRepository.addCredit(tenant.id, 1000)
+
+    const prompts = new AudioPromptService()
+    const upload = (tenantId: string) => prompts.create({
+      name: 'Synthetic prompt',
+      kind: 'outbound',
+      mimeType: 'audio/wav',
+      audioBase64: createSilentWav().toString('base64'),
+    }, tenantId)
+    const own = await upload(tenant.id)
+    const foreign = await upload(other.id)
+    const actor = { tenantId: tenant.id, emailVerified: true }
+    const input = { toNumber: '+12025550123', scheduledAt: new Date().toISOString() }
+    const text = { messageText: 'Fallback message', questionText: 'Fallback question' }
+    const missingPrompt = { statusCode: 404, message: 'Audio prompt not found.' }
+    const synthesized: string[] = []
+    const played: Array<(string | null)[]> = []
+    const service = new ScheduledCallService({
+      async synthesizeSpeech({ text }) {
+        synthesized.push(text)
+        return { audio: createSilentWav(), mimeType: 'audio/wav', extension: 'wav' }
+      },
+      async transcribeRecording() { throw Error('Unexpected recording') },
+    }, {
+      isConnected: () => true,
+      async placeOutboundCall({ tenantId, messageAudioPath, questionAudioPath }) {
+        assert.equal(tenantId, tenant.id)
+        played.push([messageAudioPath, questionAudioPath])
+        return { status: 'no_answer', providerCallId: 'test-only', recordingPath: null }
+      },
+    }, prompts)
+
+    for (const field of ['messageAudioPromptId', 'questionAudioPromptId'] as const) {
+      assert.throws(() => service.create({ ...input, ...text, [field]: foreign.id }, actor), missingPrompt)
+      assert.throws(() => service.create({ ...input, ...text, [field]: 'missing-prompt' }, actor), missingPrompt)
+    }
+    assert.deepEqual(scheduledCallRepository.list(tenant.id), [])
+
+    const { revision: outboundRevision } = tenantLimitsRepository.outboundPolicy(tenant.id)
+    const legacy = { ...input, ...text, tenantId: tenant.id, outboundRevision }
+    const legacyMessage = scheduledCallRepository.create({ ...legacy, messagePromptId: foreign.id, questionPromptId: own.id })
+    const legacyQuestion = scheduledCallRepository.create({ ...legacy, messagePromptId: own.id, questionPromptId: foreign.id })
+    await service.runDueCalls()
+    assert.deepEqual(played, [])
+    assert.deepEqual(synthesized, [])
+    for (const call of [legacyMessage, legacyQuestion]) {
+      const record = scheduledCallRepository.getById(call.id)
+      assert.equal(record?.status, 'failed')
+      assert.equal(record?.lastError, missingPrompt.message)
+    }
+
+    const promptsForBoth = { messageAudioPromptId: own.id, questionAudioPromptId: own.id }
+    const owned = service.create({ ...input, ...promptsForBoth }, actor)
+    const { absolutePath } = prompts.getAudio(own.id, tenant.id)
+    await service.runDueCalls()
+    assert.equal(scheduledCallRepository.getById(owned.id)?.status, 'no_answer')
+    assert.deepEqual(played, [[absolutePath, absolutePath]])
+    assert.deepEqual(synthesized, [])
+
+    const deleted = service.create({ ...input, ...text, ...promptsForBoth }, actor)
+    await prompts.delete(own.id, tenant.id)
+    await service.runDueCalls()
+    assert.equal(scheduledCallRepository.getById(deleted.id)?.status, 'no_answer')
+    assert.equal(played.length, 2)
+    assert.deepEqual(synthesized, [text.messageText, text.questionText])
+  })
+
   await runTest('env files are loaded without overriding real env vars', async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'comflow-env-'))
     const envPath = path.join(tempDir, '.env')
