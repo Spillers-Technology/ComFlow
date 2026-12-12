@@ -467,10 +467,9 @@ export function createApp(): ComFlowApp {
       passwordResetService
     )
   )
-  app.use(
-    '/api/webhooks',
-    createWebhookRouter(telephonyProvider, callIngestionService)
-  )
+  if (config.telephony.mode === 'fake') {
+    app.use('/api/webhooks', createWebhookRouter(telephonyProvider, callIngestionService))
+  }
   app.use('/api/mcp', mcpRouter)
 
   // UI-facing endpoints, guarded by requireAuth (pass-through in open mode).

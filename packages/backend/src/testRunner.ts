@@ -696,6 +696,28 @@ async function main() {
     })
   })
 
+  await runTest('customer voicemail stays out of the operator email distribution', async () => {
+    const { ensurePrimaryTenant } = await getModules()
+    const { callRepository } = await import('./repositories/callRepository.js')
+    const { config } = await import('./config.js')
+    const { tenantRepository } = await import('./repositories/tenantRepository.js')
+    const { EmailNotificationService } = await import('./services/emailNotificationService.js')
+    ensurePrimaryTenant(config.defaultTenant)
+    const customer = tenantRepository.create({ name: 'Example customer', slug: 'example-email-boundary' })
+    const call = callRepository.createInitial({
+      tenantId: customer.id, telephonyCallId: 'example-customer-call', source: 'fake', callbackNumber: null,
+    })
+    const previous = { enabled: config.email.notificationsEnabled, recipients: config.email.to }
+    try {
+      config.email.notificationsEnabled = true
+      config.email.to = ['operator@example.invalid']
+      assert.equal(await new EmailNotificationService().sendVoicemailProcessed(call), false)
+    } finally {
+      config.email.notificationsEnabled = previous.enabled
+      config.email.to = previous.recipients
+    }
+  })
+
   await runTest('recording ingestion uses fake engines when selected', async () => {
     await withServer(async baseUrl => {
       await requestJson(baseUrl, '/api/settings/engines', {

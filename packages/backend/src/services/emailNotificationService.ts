@@ -1,6 +1,8 @@
 import path from 'node:path'
 import nodemailer from 'nodemailer'
 import { CallRecord } from '../../../shared/src/index.js'
+import { callRepository } from '../repositories/callRepository.js'
+import { tenantRepository } from '../repositories/tenantRepository.js'
 import { config } from '../config.js'
 
 function label(value: string | null | undefined, fallback = 'Unknown') {
@@ -65,6 +67,11 @@ export class EmailNotificationService {
     if (!config.email.notificationsEnabled || config.email.to.length === 0) {
       return false
     }
+
+    // The installation-wide recipient list serves the original operator inbox.
+    // Tenant mail delivery needs its own recipient configuration.
+    const primary = tenantRepository.getPrimary()
+    if (!primary || callRepository.tenantIdOf(call.id) !== primary.id) return false
 
     const caller = label(call.callerName ?? call.callbackNumber, 'Unknown caller')
     const subject = `[ComFlow] ${call.urgency.toUpperCase()} voicemail from ${caller}`
