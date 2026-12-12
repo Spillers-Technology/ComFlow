@@ -267,10 +267,39 @@ export class SubscriptionService {
       return true
     }
 
+    // Stripe can deliver different event ids for the same subscription out of
+    // order. A failure or active snapshot for an older billing period must not
+    // roll the current period back (or reopen grace for a period already paid).
+    function rejectOlderPeriod(eventPeriodStart: string): boolean {
+      if (billing.subscriptionId !== event.subscriptionId || !billing.currentPeriodStart) {
+        return false
+      }
+      const incoming = Date.parse(eventPeriodStart)
+      const current = Date.parse(billing.currentPeriodStart)
+      if (!Number.isFinite(incoming) || !Number.isFinite(current) || incoming >= current) {
+        return false
+      }
+      auditRepository.record({
+        actor: 'system:billing-webhook',
+        action: 'subscription.stale_event_ignored',
+        tenantId,
+        detail: {
+          eventType: event.type,
+          eventSubscriptionId: event.subscriptionId,
+          currentSubscriptionId: billing.subscriptionId,
+          eventId: event.id,
+          eventPeriodStart: eventPeriodStart,
+          currentPeriodStart: billing.currentPeriodStart,
+        },
+      })
+      return true
+    }
+
     switch (event.type) {
       case 'subscription_active':
       case 'subscription_updated': {
         if (event.type === 'subscription_updated' && rejectIfStale(event.subscriptionId)) return
+        if (rejectOlderPeriod(event.currentPeriodStart)) return
         // 'subscription_active' for a *different* subscription id is normally
         // trusted outright (see the comment on `rejectIfStale` above — a
         // legitimate replacement subscription must be able to win). But an
@@ -341,6 +370,7 @@ export class SubscriptionService {
       }
       case 'subscription_payment_failed': {
         if (rejectIfStale(event.subscriptionId)) return
+        if (rejectOlderPeriod(event.currentPeriodStart)) return
         const gracePeriodEnd = graceUntil(event.status, event.currentPeriodEnd)
         billingRepository.markSubscriptionPaymentFailed(tenantId, {
           subscriptionId: event.subscriptionId,
