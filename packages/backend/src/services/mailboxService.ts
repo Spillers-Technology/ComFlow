@@ -11,6 +11,8 @@ import {
   mailboxRepository,
   mailboxTenantId,
 } from '../repositories/mailboxRepository.js'
+import { didRepository } from '../repositories/didRepository.js'
+import { tenantRepository } from '../repositories/tenantRepository.js'
 
 export type InboundRouting = { mailboxId: string; tenantId: string }
 
@@ -73,16 +75,19 @@ export class MailboxService {
   }
 
   /**
-   * Resolve which mailbox (and tenant) an inbound call lands in. Total +
-   * deterministic: dialed DID (`toNumber` → `mailboxes.number`) → receiving SIP
-   * account (`accountLabel` → `mailboxes.sipAccountRef`) → the primary tenant's
-   * default mailbox. DIDs are globally unique, so a matched DID also pins the
-   * owning tenant. An absent or unknown key falls back to the primary tenant.
+   * Shared installations route only by the active DID and its owning mailbox.
+   * A private single-tenant installation retains its original fallback order:
+   * dialed number, receiving SIP account, then default mailbox.
    */
   resolveInbound(input: {
     toNumber?: string | null
     accountLabel?: string | null
   }): InboundRouting {
+    if (config.selfRegistration.enabled || tenantRepository.hasMultipleTenants()) {
+      const route = input.toNumber && didRepository.activeMailboxRoute(input.toNumber)
+      if (!route) throw new HttpError(404, 'No active inbound number is assigned.')
+      return route
+    }
     if (input.toNumber) {
       const byNumber = mailboxRepository.getByNumber(input.toNumber)
       if (byNumber) return this.routeFor(byNumber)

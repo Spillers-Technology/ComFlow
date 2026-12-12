@@ -1007,6 +1007,36 @@ async function main() {
     assert.equal(mailboxRepository.getByNumber('+15550102000'), null)
   })
 
+  await runTest('shared inbound routing follows each active provisioned DID only', async () => {
+    const { ensurePrimaryTenant } = await getModules()
+    const { tenantRepository } = await import('./repositories/tenantRepository.js')
+    const { MailboxService } = await import('./services/mailboxService.js')
+    const { didRepository } = await import('./repositories/didRepository.js')
+    const { DidProvisioningService } = await import('./services/didProvisioningService.js')
+    const { FakeSipTrunkProvider } = await import('./providers/sip/fake.js')
+    const first = ensurePrimaryTenant({ name: 'First', slug: 'first' })
+    const second = tenantRepository.create({ name: 'Second', slug: 'second' }).id
+    const numbers = ['+15550102001', '+15550102002']
+    const service = new DidProvisioningService(new FakeSipTrunkProvider(numbers))
+    const mailboxes = new MailboxService()
+    for (const [tenant, number] of [[first, numbers[0]!], [second, numbers[1]!]] as const) {
+      const did = await service.provision(tenant, { number })
+      assert.deepEqual(mailboxes.resolveInbound({ toNumber: number }), {
+        mailboxId: did.mailboxId, tenantId: tenant,
+      })
+    }
+    const other = mailboxes.create({ name: 'Manual line', number: '+15550102003', sipAccountRef: 'shared' }, first)
+    assert.throws(() => mailboxes.resolveInbound({ accountLabel: 'shared' }), /No active inbound/)
+    assert.throws(() => mailboxes.resolveInbound({ toNumber: other.number }), /No active inbound/)
+    assert.throws(() => mailboxes.resolveInbound({}), /No active inbound/)
+    await service.release(first, numbers[0]!)
+    assert.throws(() => mailboxes.resolveInbound({ toNumber: numbers[0]! }), /No active inbound/)
+    // An inconsistent historical binding must also fail closed.
+    didRepository.create({ tenantId: second, number: '+15550102004', provider: 'fake',
+      monthlyCents: 0, perMinuteCents: 0, mailboxId: other.id })
+    assert.throws(() => mailboxes.resolveInbound({ toNumber: '+15550102004' }), /No active inbound/)
+  })
+
   await runTest('usage metering aggregates with markup', async () => {
     const { ensurePrimaryTenant } = await getModules()
     const { UsageService } = await import('./services/usageService.js')

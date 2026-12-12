@@ -151,8 +151,7 @@ export class TelephonyGatewayService {
   private async handleIncoming(callId: string, event: BaresipEvent) {
     const fromNumber = extractNumberFromUri(event.peeruri)
     // The called account's AOR carries the dialed DID in its user part; we use
-    // it as the inbound routing key (toNumber → mailboxes.number). Best-effort:
-    // when absent the call falls back to the default mailbox.
+    // it as the inbound routing key. Shared deployments require an active DID.
     const toNumber = event.accountaor
       ? extractNumberFromUri(event.accountaor)
       : null

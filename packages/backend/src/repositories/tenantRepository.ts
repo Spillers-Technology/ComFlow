@@ -25,6 +25,10 @@ function mapRow(row: TenantRow): Tenant {
 }
 
 export const tenantRepository = {
+  hasMultipleTenants(): boolean {
+    return Boolean(db.prepare('SELECT 1 FROM tenants LIMIT 1 OFFSET 1').get())
+  },
+
   list(): Tenant[] {
     const rows = db
       .prepare('SELECT * FROM tenants ORDER BY datetime(created_at) ASC')

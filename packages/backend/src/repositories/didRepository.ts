@@ -96,6 +96,16 @@ export const didRepository = {
     return rows.map(mapRow)
   },
 
+  activeMailboxRoute(number: string): { mailboxId: string; tenantId: string } | null {
+    const row = db.prepare(`
+      SELECT m.id AS mailboxId, d.tenant_id AS tenantId
+      FROM provisioned_dids AS d
+      JOIN mailboxes AS m ON m.id = d.mailbox_id AND m.tenant_id = d.tenant_id
+      WHERE d.number = ? AND d.status = 'active'
+    `).get(number) as { mailboxId: string; tenantId: string } | undefined
+    return row ?? null
+  },
+
   getByNumber(number: string): ProvisionedDid | null {
     const row = db
       .prepare('SELECT * FROM provisioned_dids WHERE number = ?')
