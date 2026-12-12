@@ -43,8 +43,7 @@ export class CallIngestionService {
   }
 
   async createInboundCall(input: InboundTelephonyWebhookInput) {
-    // Route by dialed DID / receiving SIP account, else the primary tenant's
-    // default mailbox. The match pins both the mailbox and its owning tenant.
+    // Resolve the mailbox and owning tenant before creating any call records.
     const routing = this.assertCanAcceptInbound({
       toNumber: input.toNumber,
       accountLabel: input.accountLabel,
