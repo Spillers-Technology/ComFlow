@@ -11,7 +11,11 @@ export function createUsageRouter(usageService: UsageService) {
     '/',
     asyncHandler((_request, response) => {
       const user = response.locals.user as User
-      response.json({ summary: usageService.summary(user.tenantId) })
+      const summary = usageService.summary(user.tenantId)
+      if (summary.inboundAllowance && user.role !== 'owner' && user.role !== 'admin') {
+        summary.inboundAllowance.numbers = []
+      }
+      response.json({ summary })
     })
   )
 

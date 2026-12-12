@@ -119,7 +119,7 @@ export class CallIngestionService {
     const { reservation, duplicate } = this.allowance.claim(input.telephonyCallId, input.durationSeconds)
     const call = callRepository.getByTelephonyCallId(input.telephonyCallId)
     if (!call) throw new HttpError(404, 'Call not found for telephony call id.')
-    if (duplicate) return { call: call, processed: call.recordingStatus === 'ready' }
+    if (duplicate) return { call, processed: call.recordingStatus === 'ready' }
     if (input.durationSeconds === 0) {
       db.transaction(() => this.allowance.settle(reservation, false)).immediate()
       return { call, processed: false }

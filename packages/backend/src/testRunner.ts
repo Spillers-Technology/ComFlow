@@ -1285,7 +1285,7 @@ async function main() {
     await billing.handleWebhook(JSON.stringify({ id: 'hosted-first-invoice', type: 'subscription_active',
       tenantId: customer.id, subscriptionId: 'hosted-fixture-sub', status: 'active' }), undefined)
     tenantLimitsRepository.materialize(customer.id, { includedMinutes: 1, maxConcurrentCalls: 2, maxDids: 2, markupBps: 10000 })
-    const numbers = ['+15550107001', '+15550107002']
+    const numbers = ['+15550107001', '+15550107002'] as const
     for (const number of numbers) {
       const mailbox = mailboxRepository.create({ tenantId: customer.id, name: number, number,
         sipAccountRef: null, greetingPromptId: null })
@@ -1295,6 +1295,7 @@ async function main() {
     const previousToken = config.telephony.hostedWebhookToken
     const adapterToken = 'synthetic_adapter_credential_not_for_any_deployment'
     try {
+      config.telephony.hostedWebhookToken = null
       await withServer(async baseUrl => {
         await requestJson(baseUrl, '/api/settings/engines', { method: 'PATCH', body: JSON.stringify({
           llm: { provider: 'fake', model: null }, stt: { provider: 'fake', model: null },
@@ -1316,11 +1317,11 @@ async function main() {
         assert.equal((await reserve('wrong-did', '+15550107099')).response.status, 404)
         assert.equal(billing.wallet(customer.id).balanceCents, 0)
 
-        const ids = ['allowance-a', 'allowance-b']
-        const competing = await Promise.all(ids.map((id, index) => reserve(id, numbers[index])))
+        const ids = ['allowance-a', 'allowance-b'] as const
+        const competing = await Promise.all([reserve(ids[0], numbers[0]), reserve(ids[1], numbers[1])])
         assert.deepEqual(competing.map(result => result.response.status).sort(), [202, 402])
-        const accepted = competing.findIndex(result => result.response.status === 202)
-        const other = 1 - accepted
+        const accepted = competing[0].response.status === 202 ? 0 : 1
+        const other = accepted === 0 ? 1 : 0
         assert.equal(competing[accepted].body?.maxDurationSeconds, 60)
         const retry = await reserve(ids[accepted], numbers[accepted])
         assert.deepEqual(retry.body, competing[accepted].body, 're-delivery keeps the first admission deadline')

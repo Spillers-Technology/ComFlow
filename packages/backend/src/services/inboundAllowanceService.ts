@@ -197,7 +197,7 @@ export class InboundAllowanceService {
         UPDATE inbound_allowance_reservations SET state = 'processing', actual_seconds = ?
         WHERE provider_call_id = ?
       `).run(durationSeconds, providerId)
-      return { reservation: { ...reservation, state: 'processing', actual_seconds: durationSeconds }, duplicate: false }
+      return { reservation: { ...reservation, state: 'processing' as const, actual_seconds: durationSeconds }, duplicate: false }
     }).immediate()
   }
 
