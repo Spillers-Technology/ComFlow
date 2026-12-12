@@ -23,6 +23,7 @@ import { config } from './config.js'
 import { db, ensurePrimaryTenant } from './db/client.js'
 import { HttpError } from './lib/errors.js'
 import { hashPassword } from './lib/password.js'
+import { requireOwner } from './middleware/requireOwner.js'
 import { requireAdmin } from './middleware/requireAdmin.js'
 import { requireAuth } from './middleware/requireAuth.js'
 import { FakeTelephonyProvider } from './providers/telephony/fake.js'
@@ -476,7 +477,7 @@ export function createApp(): ComFlowApp {
   app.use(
     '/api/settings',
     requireAuth,
-    requireAdmin,
+    requireOwner,
     createSettingsRouter(engineService, baresipManagementService)
   )
   app.use('/api/calls', requireAuth, createCallsRouter(callReviewService))

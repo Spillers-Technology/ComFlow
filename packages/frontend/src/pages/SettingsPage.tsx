@@ -208,7 +208,19 @@ function parsePreferredCodecs(value: string) {
     .filter(Boolean)
 }
 
-export function SettingsPage() {
+export function SettingsPage({ platformOwner }: { platformOwner: boolean }) {
+  if (platformOwner) return <PlatformSettingsPage />
+  return (
+    <Container maxWidth="lg" sx={{ py: 4 }}>
+      <Stack spacing={3}>
+        <Typography variant="h4" fontWeight={700}>Mailbox settings</Typography>
+        <MailboxesTab />
+      </Stack>
+    </Container>
+  )
+}
+
+function PlatformSettingsPage() {
   const [settings, setSettings] = useState<EngineSettings>(EMPTY_SETTINGS)
   const [readiness, setReadiness] = useState<EngineReadinessMap>(EMPTY_READINESS)
   const [secrets, setSecrets] =

@@ -185,6 +185,11 @@ async function main() {
       const owner = operator.headers
       const primaryAdmin = identity('admin', ownerTenant, 'primary-admin@example.com').headers
       await withServer(async baseUrl => {
+        for (const path of ['/api/settings/engines', '/api/settings/sip']) {
+          assert.equal((await requestJson(baseUrl, path, { headers: admin })).response.status, 403)
+          assert.equal((await requestJson(baseUrl, path, { headers: owner })).response.status, 200)
+        }
+        assert.equal((await requestJson(baseUrl, '/api/mailboxes', { headers: admin })).response.status, 200)
         const editOwnerName = (headers: typeof owner) => requestJson(
           baseUrl, `/api/users/${operator.user.id}`,
           { method: 'PATCH', headers, body: JSON.stringify({ displayName: 'Operator' }) }
