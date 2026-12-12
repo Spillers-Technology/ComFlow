@@ -120,7 +120,7 @@ function AppGate() {
         <Route
           path="/settings"
           element={
-            isAdmin ? <SettingsPage /> : <Navigate to="/calls" replace />
+            isAdmin ? <SettingsPage platformOwner={isOwner} /> : <Navigate to="/calls" replace />
           }
         />
         <Route
