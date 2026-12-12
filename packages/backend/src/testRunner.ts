@@ -1854,6 +1854,55 @@ async function main() {
   )
 
   await runTest(
+    'older same-subscription updates and payment failures cannot undo the current period',
+    async () => {
+      const { ensurePrimaryTenant } = await getModules()
+      const { BillingService } = await import('./services/billingService.js')
+      const { FakeBillingProvider } = await import('./providers/billing/fake.js')
+      const tenantId = ensurePrimaryTenant({ name: 'Primary', slug: 'primary' })
+      const billing = new BillingService(new FakeBillingProvider())
+      const oldPeriodStart = new Date(Date.now() - 60 * 86_400_000).toISOString()
+      const oldPeriodEnd = new Date(Date.now() - 30 * 86_400_000).toISOString()
+      const currentPeriodStart = new Date(Date.now() - 1_000).toISOString()
+      const currentPeriodEnd = new Date(Date.now() + 29 * 86_400_000).toISOString()
+      const event = (id: string, type: string, periodStart: string, periodEnd: string, status: string) =>
+        JSON.stringify({ id, type, tenantId, subscriptionId: 'sub_same', status,
+          currentPeriodStart: periodStart, currentPeriodEnd: periodEnd,
+          priceId: 'local_price_solo' })
+
+      await billing.handleWebhook(event('evt-same-active', 'subscription_active',
+        currentPeriodStart, currentPeriodEnd, 'active'), undefined)
+      await billing.handleWebhook(event('evt-same-old-failure', 'subscription_payment_failed',
+        oldPeriodStart, oldPeriodEnd, 'past_due'), undefined)
+      await billing.handleWebhook(event('evt-same-old-update', 'subscription_updated',
+        oldPeriodStart, oldPeriodEnd, 'past_due'), undefined)
+      assert.equal(billing.subscriptions.status(tenantId).status, 'active')
+      assert.equal(billing.subscriptions.status(tenantId).currentPeriodStart, currentPeriodStart)
+      assert.equal(billing.subscriptions.status(tenantId).gracePeriodEnd, null)
+
+      await billing.handleWebhook(event('evt-same-current-failure', 'subscription_payment_failed',
+        currentPeriodStart, currentPeriodEnd, 'past_due'), undefined)
+      assert.equal(billing.subscriptions.status(tenantId).status, 'past_due',
+        'a payment failure for the current period still applies')
+    }
+  )
+
+  await runTest('Stripe webhook verification rejects missing, invalid, and stale signatures', async () => {
+    const { createHmac } = await import('node:crypto')
+    const { StripeBillingProvider } = await import('./providers/billing/stripe.js')
+    const provider = new StripeBillingProvider({ secretKey: 'sk_test_synthetic_only',
+      webhookSecret: 'whsec_synthetic_only', successUrl: 'http://localhost/success',
+      cancelUrl: 'http://localhost/cancel' })
+    const payload = JSON.stringify({ id: 'evt-signature', type: 'unsupported.event', data: { object: {} } })
+    const signedHeader = (timestamp: number) => `t=${timestamp},v1=${createHmac('sha256', 'whsec_synthetic_only')
+      .update(`${timestamp}.${payload}`).digest('hex')}`
+    await assert.rejects(() => provider.parseWebhook({ rawBody: payload, signature: undefined }), /Missing Stripe-Signature/)
+    await assert.rejects(() => provider.parseWebhook({ rawBody: payload, signature: signedHeader(Math.floor(Date.now() / 1000)).replace(/v1=.*/, 'v1=00') }), /Invalid Stripe webhook signature/)
+    await assert.rejects(() => provider.parseWebhook({ rawBody: payload, signature: signedHeader(Math.floor(Date.now() / 1000) - 301) }), /Stale Stripe webhook signature/)
+    assert.equal(await provider.parseWebhook({ rawBody: payload, signature: signedHeader(Math.floor(Date.now() / 1000)) }), null)
+  })
+
+  await runTest(
     'reconcile fails closed when the live Stripe price is unrecognized',
     async () => {
       const { ensurePrimaryTenant } = await getModules()
