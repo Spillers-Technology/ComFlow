@@ -684,6 +684,18 @@ async function main() {
     })
   })
 
+  await runTest('incomplete telephony events return a client error', async () => {
+    await withServer(async baseUrl => {
+      for (const event of ['inbound', 'recording-complete']) {
+        const result = await requestJson(baseUrl, `/api/webhooks/telephony/${event}`, {
+          method: 'POST',
+          body: JSON.stringify({}),
+        })
+        assert.equal(result.response.status, 400)
+      }
+    })
+  })
+
   await runTest('recording ingestion uses fake engines when selected', async () => {
     await withServer(async baseUrl => {
       await requestJson(baseUrl, '/api/settings/engines', {
