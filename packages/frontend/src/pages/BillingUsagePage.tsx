@@ -204,6 +204,9 @@ export function BillingUsagePage() {
                 <Metric label="Balance" value={money(wallet.balanceCents)} big />
                 <Metric label="Credited" value={money(wallet.creditCents)} />
                 <Metric label="Used" value={money(wallet.billedCents)} />
+                {!!wallet.reservedCents && (
+                  <Metric label="Held for inbound calls" value={money(wallet.reservedCents)} />
+                )}
               </Stack>
               {wallet.balanceCents <= 0 && !subscription?.usable && (
                 <Alert severity="warning" sx={{ mt: 2 }}>
@@ -236,6 +239,45 @@ export function BillingUsagePage() {
                     </Button>
                   </Stack>
                 </Stack>
+              )}
+            </CardContent>
+          </Card>
+        )}
+
+        {summary?.inboundAllowance && (
+          <Card>
+            <CardHeader title="Inbound allowance" subheader={`Current subscription period ends ${new Date(summary.inboundAllowance.periodEnd).toLocaleDateString()}`} />
+            <CardContent>
+              <Stack spacing={1}>
+                <Typography>
+                  {(summary.inboundAllowance.usedIncludedSeconds / 60).toFixed(2)} of{' '}
+                  {summary.inboundAllowance.includedSeconds / 60} included minutes used
+                </Typography>
+                {!!summary.inboundAllowance.heldIncludedSeconds && (
+                  <Typography color="text.secondary">
+                    {(summary.inboundAllowance.heldIncludedSeconds / 60).toFixed(2)} minutes held for inbound calls
+                  </Typography>
+                )}
+              </Stack>
+              {summary.inboundAllowance.numbers.length > 0 && (
+                <Table size="small" aria-label="Inbound usage by number">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>Number</TableCell>
+                      <TableCell align="right">Call minutes</TableCell>
+                      <TableCell align="right">Wallet charged</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {summary.inboundAllowance.numbers.map(number => (
+                      <TableRow key={number.number}>
+                        <TableCell>{number.number}</TableCell>
+                        <TableCell align="right">{(number.recordedSeconds / 60).toFixed(2)}</TableCell>
+                        <TableCell align="right">{money(number.billedCents)}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
               )}
             </CardContent>
           </Card>

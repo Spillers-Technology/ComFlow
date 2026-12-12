@@ -1,10 +1,11 @@
 import { z } from 'zod'
 
-// A tenant's prepaid wallet. balanceCents = creditCents - billedCents; usage
-// beyond the subscription allowance draws it down and Stripe top-ups credit it.
+// A tenant's prepaid wallet. Available balance excludes billed usage and calls
+// that are holding funds until they report their end.
 export const WalletSchema = z.object({
   creditCents: z.number().int(),
   billedCents: z.number().int(),
+  reservedCents: z.number().int().nonnegative().optional(),
   balanceCents: z.number().int(),
   plan: z.string().nullable(),
   stripeCustomerId: z.string().nullable(),

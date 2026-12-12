@@ -51,6 +51,7 @@ async function resetDb() {
   // Child tables first so deletes don't trip foreign-key constraints.
   db.exec(`
     DELETE FROM call_notes;
+    DELETE FROM inbound_allowance_reservations;
     DELETE FROM calls;
     DELETE FROM engine_settings;
     DELETE FROM engine_secret_overrides;
@@ -1268,6 +1269,104 @@ async function main() {
       )
     }
   )
+
+  await runTest('hosted voicemail reserves included seconds across DIDs before wallet overage', async () => {
+    const { config } = await import('./config.js')
+    const { BillingService } = await import('./services/billingService.js')
+    const { billingRepository } = await import('./repositories/billingRepository.js')
+    const { didRepository } = await import('./repositories/didRepository.js')
+    const { mailboxRepository } = await import('./repositories/mailboxRepository.js')
+    const { tenantLimitsRepository } = await import('./repositories/tenantLimitsRepository.js')
+    const { tenantRepository } = await import('./repositories/tenantRepository.js')
+    const { UsageService } = await import('./services/usageService.js')
+    const { FakeBillingProvider } = await import('./providers/billing/fake.js')
+    const { ensurePrimaryTenant } = await getModules()
+    ensurePrimaryTenant(config.defaultTenant)
+    const customer = tenantRepository.create({ name: 'Hosted fixture', slug: 'hosted-fixture' })
+    const billing = new BillingService(new FakeBillingProvider())
+    await billing.handleWebhook(JSON.stringify({ id: 'hosted-first-invoice', type: 'subscription_active',
+      tenantId: customer.id, subscriptionId: 'hosted-fixture-sub', status: 'active' }), undefined)
+    tenantLimitsRepository.materialize(customer.id, { includedMinutes: 1, maxConcurrentCalls: 2, maxDids: 2, markupBps: 10000 })
+    const numbers = ['+15550107001', '+15550107002'] as const
+    for (const number of numbers) {
+      const mailbox = mailboxRepository.create({ tenantId: customer.id, name: number, number,
+        sipAccountRef: null, greetingPromptId: null })
+      didRepository.create({ tenantId: customer.id, number, mailboxId: mailbox.id,
+        provider: 'fixture', monthlyCents: 100, perMinuteCents: 12 })
+    }
+    const previousToken = config.telephony.hostedWebhookToken
+    const adapterToken = 'synthetic_adapter_credential_not_for_any_deployment'
+    try {
+      config.telephony.hostedWebhookToken = null
+      await withServer(async baseUrl => {
+        await requestJson(baseUrl, '/api/settings/engines', { method: 'PATCH', body: JSON.stringify({
+          llm: { provider: 'fake', model: null }, stt: { provider: 'fake', model: null },
+          tts: { provider: 'fake', model: null, voice: null },
+        }) })
+        const post = (endpoint: string, payload: object, useAuth = true) => requestJson(baseUrl,
+          `/api/webhooks/telephony/${endpoint}`, { method: 'POST',
+            headers: useAuth ? { Authorization: `Bearer ${adapterToken}` } : {}, body: JSON.stringify(payload) })
+        const reserve = (id: string, number: string, useAuth = true) => post('inbound', {
+          telephonyCallId: id, toNumber: number, fromNumber: '+15550107999',
+        }, useAuth)
+        const finish = (id: string, seconds: number) => post('recording-complete', {
+          telephonyCallId: id, durationSeconds: seconds, recordingBase64: createSilentWav().toString('base64'),
+          transcript: 'Synthetic fixture about scheduling a callback.',
+        })
+        assert.equal((await reserve('disabled', numbers[0])).response.status, 404)
+        config.telephony.hostedWebhookToken = adapterToken
+        assert.equal((await reserve('unauthorized', numbers[0], false)).response.status, 401)
+        assert.equal((await reserve('wrong-did', '+15550107099')).response.status, 404)
+        assert.equal(billing.wallet(customer.id).balanceCents, 0)
+
+        const ids = ['allowance-a', 'allowance-b'] as const
+        const competing = await Promise.all([reserve(ids[0], numbers[0]), reserve(ids[1], numbers[1])])
+        assert.deepEqual(competing.map(result => result.response.status).sort(), [202, 402])
+        const accepted = competing[0].response.status === 202 ? 0 : 1
+        const other = accepted === 0 ? 1 : 0
+        assert.equal(competing[accepted].body?.maxDurationSeconds, 60)
+        const retry = await reserve(ids[accepted], numbers[accepted])
+        assert.deepEqual(retry.body, competing[accepted].body, 're-delivery keeps the first admission deadline')
+        assert.equal((await reserve(ids[accepted], numbers[other])).response.status, 409)
+        assert.equal((await finish(ids[accepted], 61)).response.status, 400)
+        assert.equal((await finish(ids[accepted], 30)).body?.processed, true)
+        assert.equal((await finish(ids[accepted], 30)).body?.processed, true)
+        const last = await reserve(ids[other], numbers[other])
+        assert.equal(last.body?.maxDurationSeconds, 30)
+        assert.equal((await finish(ids[other], 30)).response.status, 202)
+        assert.equal((await reserve('no-funds', numbers[0])).response.status, 402)
+        const usage = new UsageService().summary(customer.id)
+        assert.equal(usage.inboundAllowance?.usedIncludedSeconds, 60)
+        assert.deepEqual(usage.inboundAllowance?.numbers, numbers.map(number => ({ number, recordedSeconds: 30, billedCents: 0 })))
+        assert.equal(usage.lines.find(line => line.type === 'stt')?.quantity, 2)
+        assert.equal(usage.totalBilledCents, 0, 'included voicemail and DID rentals never draw the wallet')
+
+        const payment = JSON.stringify({ id: 'hosted-explicit-topup', type: 'payment_succeeded', tenantId: customer.id, amountCents: 9 })
+        await billing.handleWebhook(payment, undefined)
+        await billing.handleWebhook(payment, undefined)
+        const funded = await reserve('funded', numbers[0])
+        assert.equal(funded.response.status, 202)
+        assert.ok(Number(funded.body?.maxDurationSeconds) < 60, 'prepaid funds bound the carrier duration')
+        assert.equal(billing.wallet(customer.id).reservedCents, 9)
+        assert.equal(billing.wallet(customer.id).balanceCents, 0)
+        assert.equal((await reserve('second-overage', numbers[1])).response.status, 402)
+        assert.equal((await finish('funded', 5)).response.status, 202)
+        assert.equal(billing.wallet(customer.id).reservedCents, 0)
+        assert.equal(billing.wallet(customer.id).billedCents, 3)
+        assert.equal(billing.wallet(customer.id).balanceCents, 6)
+
+        const original = billingRepository.get(customer.id)
+        billingRepository.setSubscriptionState(customer.id, { subscriptionId: original.subscriptionId!, plan: original.plan,
+          status: 'active', priceId: original.subscriptionPriceId!, currentPeriodStart: new Date(Date.now() - 1000).toISOString(),
+          currentPeriodEnd: new Date(Date.now() + 86_400_000).toISOString(), gracePeriodEnd: null, cancelAtPeriodEnd: false })
+        assert.equal((await reserve('renewed', numbers[0])).body?.maxDurationSeconds, 60)
+        billingRepository.markSubscriptionCanceled(customer.id)
+        assert.equal((await reserve('canceled', numbers[0])).response.status, 402)
+      })
+    } finally {
+      config.telephony.hostedWebhookToken = previousToken
+    }
+  })
 
   await runTest(
     'a subscription_active webhook unlocks DID provisioning with zero wallet balance',
