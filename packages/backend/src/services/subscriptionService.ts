@@ -270,8 +270,8 @@ export class SubscriptionService {
     // Stripe can deliver different event ids for the same subscription out of
     // order. A failure or active snapshot for an older billing period must not
     // roll the current period back (or reopen grace for a period already paid).
-    function rejectOlderPeriod(eventPeriodStart: string): boolean {
-      if (billing.subscriptionId !== event.subscriptionId || !billing.currentPeriodStart) {
+    function rejectOlderPeriod(eventSubscriptionId: string, eventPeriodStart: string): boolean {
+      if (billing.subscriptionId !== eventSubscriptionId || !billing.currentPeriodStart) {
         return false
       }
       const incoming = Date.parse(eventPeriodStart)
@@ -285,7 +285,7 @@ export class SubscriptionService {
         tenantId,
         detail: {
           eventType: event.type,
-          eventSubscriptionId: event.subscriptionId,
+          eventSubscriptionId,
           currentSubscriptionId: billing.subscriptionId,
           eventId: event.id,
           eventPeriodStart: eventPeriodStart,
@@ -299,7 +299,7 @@ export class SubscriptionService {
       case 'subscription_active':
       case 'subscription_updated': {
         if (event.type === 'subscription_updated' && rejectIfStale(event.subscriptionId)) return
-        if (rejectOlderPeriod(event.currentPeriodStart)) return
+        if (rejectOlderPeriod(event.subscriptionId, event.currentPeriodStart)) return
         // 'subscription_active' for a *different* subscription id is normally
         // trusted outright (see the comment on `rejectIfStale` above — a
         // legitimate replacement subscription must be able to win). But an
