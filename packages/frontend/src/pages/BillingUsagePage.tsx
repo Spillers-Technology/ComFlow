@@ -19,9 +19,9 @@ import {
   Typography,
 } from '@mui/material'
 import { Link as RouterLink, useSearchParams } from 'react-router-dom'
-import { UsageSummary, Wallet } from '../../../shared/src/index.js'
+import { Plan, Subscription, UsageSummary, Wallet } from '../../../shared/src/index.js'
 import { useAuth } from '../app/useAuth'
-import { getUsage, getWallet, startTopUp } from '../lib/api'
+import { getUsage, getWallet, getSubscription, getSubscriptionPlans, setSubscriptionRenewal, startSubscription, startTopUp } from '../lib/api'
 
 const money = (cents: number) => `$${(cents / 100).toFixed(2)}`
 
@@ -49,13 +49,51 @@ export function BillingUsagePage() {
   const [loading, setLoading] = useState(true)
   const [toppingUp, setToppingUp] = useState(false)
 
+  const [subscription, setSubscription] = useState<Subscription | null>(null)
+  const [plans, setPlans] = useState<Plan[]>([])
+  const [changing, setChanging] = useState(false)
+  const [confirmCancel, setConfirmCancel] = useState(false)
+  const periodEnd = subscription?.currentPeriodEnd
+    ? new Date(subscription.currentPeriodEnd).toLocaleString()
+    : 'the end of this billing period'
+
+  async function changeRenewal(renew: boolean) {
+    setChanging(true)
+    setError(null)
+    try {
+      const result = await setSubscriptionRenewal(renew)
+      setSubscription(result.subscription)
+      setConfirmCancel(false)
+    } catch (reason) {
+      setError((reason as Error).message)
+    } finally {
+      setChanging(false)
+    }
+  }
+
+  async function subscribe(planId: string) {
+    setChanging(true)
+    setError(null)
+    try {
+      const { checkoutUrl } = await startSubscription(planId)
+      window.location.assign(checkoutUrl)
+    } catch (reason) {
+      setChanging(false)
+      setError((reason as Error).message)
+    }
+  }
+
   async function load() {
     setLoading(true)
     try {
-      const [walletResult, usageResult] = await Promise.all([
+      const [walletResult, usageResult, subscriptionResult, catalog] = await Promise.all([
         getWallet(),
         getUsage(),
+        getSubscription(),
+        getSubscriptionPlans(),
       ])
+      setSubscription(subscriptionResult.subscription)
+      setPlans(catalog.plans)
       setWallet(walletResult.wallet)
       setSummary(usageResult.summary)
     } catch (reason) {
@@ -91,8 +129,7 @@ export function BillingUsagePage() {
             Billing &amp; usage
           </Typography>
           <Typography color="text.secondary">
-            Your prepaid wallet and this month&apos;s metered usage. Charges are
-            the raw carrier/AI cost plus your plan markup.
+            Manage your subscription, wallet and monthly usage.
           </Typography>
         </Box>
 
@@ -106,14 +143,54 @@ export function BillingUsagePage() {
               </Button>
             }
           >
-            Payment submitted. Your wallet updates after the provider confirms
-            the settled funds.
+            Checkout submitted. Refresh billing to see the confirmed payment status.
           </Alert>
         )}
         {checkoutStatus === 'cancel' && (
-          <Alert severity="info">Checkout was canceled; your wallet was not changed.</Alert>
+          <Alert severity="info">Checkout was canceled.</Alert>
         )}
         {loading && <LinearProgress />}
+
+        {isAdmin && subscription && (
+          <Card>
+            <CardHeader title="Monthly subscription" />
+            <CardContent>
+              <Stack spacing={2} alignItems="flex-start">
+                {subscription.status === 'none' || subscription.status === 'canceled' ? (
+                  <>
+                    {subscription.status === 'canceled' && <Alert severity="info">Your subscription has ended.</Alert>}
+                    {plans.map(plan => (
+                      <Box key={plan.id}>
+                        <Typography>{plan.name} · {money(plan.priceCents)}/month before tax</Typography>
+                        <Typography color="text.secondary">{plan.maxDids} {plan.maxDids === 1 ? 'number' : 'numbers'} · {plan.includedMinutes} minutes per month</Typography>
+                        <Button disabled={!verified || changing} onClick={() => void subscribe(plan.id)}>Continue to checkout</Button>
+                      </Box>
+                    ))}
+                    {!verified && <Alert severity="info">Verify your email before subscribing.</Alert>}
+                  </>
+                ) : subscription.cancelAtPeriodEnd ? (
+                  <>
+                    <Alert severity="info">Cancellation scheduled for {periodEnd}. Your subscription will not renew.</Alert>
+                    <Button disabled={changing} onClick={() => void changeRenewal(true)}>Resume renewal</Button>
+                  </>
+                ) : (
+                  <>
+                    <Typography>Subscription status: {subscription.status.replace('_', ' ')}</Typography>
+                    {confirmCancel ? (
+                      <>
+                        <Alert severity="warning">Stop recurring subscription renewals at {periodEnd}? Review your assigned numbers before confirming.</Alert>
+                        <Stack direction="row" spacing={1}>
+                          <Button disabled={changing} onClick={() => setConfirmCancel(false)}>Keep subscription</Button>
+                          <Button color="error" disabled={changing} onClick={() => void changeRenewal(false)}>Confirm cancellation</Button>
+                        </Stack>
+                      </>
+                    ) : <Button onClick={() => setConfirmCancel(true)}>Cancel subscription</Button>}
+                  </>
+                )}
+              </Stack>
+            </CardContent>
+          </Card>
+        )}
 
         {wallet && (
           <Card>
@@ -128,7 +205,7 @@ export function BillingUsagePage() {
                 <Metric label="Credited" value={money(wallet.creditCents)} />
                 <Metric label="Used" value={money(wallet.billedCents)} />
               </Stack>
-              {wallet.balanceCents <= 0 && (
+              {wallet.balanceCents <= 0 && !subscription?.usable && (
                 <Alert severity="warning" sx={{ mt: 2 }}>
                   Balance exhausted — add funds to keep provisioning and placing
                   calls.

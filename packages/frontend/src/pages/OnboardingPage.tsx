@@ -19,20 +19,23 @@ import {
   ProvisionedDid,
   Wallet,
 } from '../../../shared/src/index.js'
+import { Link as RouterLink } from 'react-router-dom'
 import { useAuth } from '../app/useAuth'
 import { DidManagerCard } from '../components/DidManagerCard'
 import { ForwardingSetupCard } from '../components/ForwardingSetupCard'
 import {
   getDids,
   getWallet,
+  getSubscription,
   resendVerification,
   startTopUp,
 } from '../lib/api'
 
-const STEPS = ['Verify email', 'Fund wallet', 'Choose number', 'Set up forwarding']
+const STEPS = ['Verify email', 'Choose billing', 'Choose number', 'Set up forwarding']
 
 export function OnboardingPage() {
   const { user } = useAuth()
+  const [subscribed, setSubscribed] = useState(false)
   const [wallet, setWallet] = useState<Wallet | null>(null)
   const [dids, setDids] = useState<ProvisionedDid[]>([])
   const [amount, setAmount] = useState('20')
@@ -45,7 +48,8 @@ export function OnboardingPage() {
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      const [walletResult, didResult] = await Promise.all([getWallet(), getDids()])
+      const [walletResult, didResult, subscriptionResult] = await Promise.all([getWallet(), getDids(), getSubscription()])
+      setSubscribed(subscriptionResult.subscription.usable)
       setWallet(walletResult.wallet)
       setDids(didResult.items)
       setError(null)
@@ -65,7 +69,7 @@ export function OnboardingPage() {
     [dids]
   )
   const verified = user?.emailVerified !== false
-  const funded = Boolean(wallet && wallet.balanceCents > 0)
+  const funded = subscribed || Boolean(wallet && wallet.balanceCents > 0)
   const activeStep = !verified ? 0 : !funded ? 1 : activeDids.length === 0 ? 2 : 3
 
   async function handleTopUp() {
@@ -154,10 +158,11 @@ export function OnboardingPage() {
         {!loading && verified && !funded && (
           <Card>
             <CardHeader
-              title="2. Fund your wallet"
-              subheader="Carrier charges come from a prepaid balance. Funds appear only after payment confirmation."
+              title="2. Choose how to pay"
+              subheader="Choose a monthly subscription, or add prepaid funds below."
             />
             <CardContent>
+              <Button component={RouterLink} to="/billing" sx={{ mb: 2 }}>View monthly plan</Button>
               <Stack
                 direction={{ xs: 'column', sm: 'row' }}
                 spacing={2}

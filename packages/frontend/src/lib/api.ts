@@ -69,6 +69,8 @@ import {
   UpdateTenantLimitsRequest,
   UpdateTenantRequest,
   WalletResponseSchema,
+  PlanCatalogResponseSchema,
+  SubscriptionResponseSchema,
 } from '../../../shared/src/index.js'
 
 const TOKEN_KEY = 'comflow_token'
@@ -660,6 +662,25 @@ export function getUsage() {
 
 export function getWallet() {
   return request('/api/billing', { method: 'GET' }, WalletResponseSchema)
+}
+
+export function getSubscription() {
+  return request('/api/billing/subscription', { method: 'GET' }, SubscriptionResponseSchema)
+}
+
+export function getSubscriptionPlans() {
+  return request('/api/billing/plans', { method: 'GET' }, PlanCatalogResponseSchema)
+}
+
+export function startSubscription(planId: string) {
+  return request('/api/billing/subscription/checkout', {
+    method: 'POST', body: JSON.stringify({ planId }),
+  }, CheckoutResponseSchema)
+}
+
+export function setSubscriptionRenewal(renew: boolean) {
+  const action = renew ? 'reactivate' : 'cancel'
+  return request(`/api/billing/subscription/${action}`, { method: 'POST' }, SubscriptionResponseSchema)
 }
 
 export function startTopUp(amountCents: number) {
