@@ -1876,8 +1876,11 @@ async function main() {
         oldPeriodStart, oldPeriodEnd, 'past_due'), undefined)
       await billing.handleWebhook(event('evt-same-old-update', 'subscription_updated',
         oldPeriodStart, oldPeriodEnd, 'past_due'), undefined)
+      await billing.handleWebhook(event('evt-same-old-active', 'subscription_active',
+        oldPeriodStart, oldPeriodEnd, 'active'), undefined)
       assert.equal(billing.subscriptions.status(tenantId).status, 'active')
       assert.equal(billing.subscriptions.status(tenantId).currentPeriodStart, currentPeriodStart)
+      assert.equal(billing.subscriptions.status(tenantId).currentPeriodEnd, currentPeriodEnd)
       assert.equal(billing.subscriptions.status(tenantId).gracePeriodEnd, null)
 
       await billing.handleWebhook(event('evt-same-current-failure', 'subscription_payment_failed',
@@ -1897,6 +1900,9 @@ async function main() {
     const signedHeader = (timestamp: number) => `t=${timestamp},v1=${createHmac('sha256', 'whsec_synthetic_only')
       .update(`${timestamp}.${payload}`).digest('hex')}`
     await assert.rejects(() => provider.parseWebhook({ rawBody: payload, signature: undefined }), /Missing Stripe-Signature/)
+    const unconfigured = new StripeBillingProvider({ secretKey: 'sk_test_synthetic_only',
+      webhookSecret: null, successUrl: 'http://localhost/success', cancelUrl: 'http://localhost/cancel' })
+    await assert.rejects(() => unconfigured.parseWebhook({ rawBody: payload, signature: 't=1,v1=00' }), /not set; refusing/)
     await assert.rejects(() => provider.parseWebhook({ rawBody: payload, signature: signedHeader(Math.floor(Date.now() / 1000)).replace(/v1=.*/, 'v1=00') }), /Invalid Stripe webhook signature/)
     await assert.rejects(() => provider.parseWebhook({ rawBody: payload, signature: signedHeader(Math.floor(Date.now() / 1000) - 301) }), /Stale Stripe webhook signature/)
     assert.equal(await provider.parseWebhook({ rawBody: payload, signature: signedHeader(Math.floor(Date.now() / 1000)) }), null)
