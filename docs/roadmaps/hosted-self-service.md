@@ -1,19 +1,22 @@
-# Hosted self-service roadmap
+# Hosted client numbers
 
-**Status:** Proposed execution plan  
-**Primary customer:** One person or very small business forwarding missed calls
-to one ComFlow number  
-**First-release boundary:** Inbound voicemail in the United States and Canada;
-outbound calling remains operator-approved and outside the self-service promise
+## Current product decision · December 11, 2026
 
-## Outcome
+The first hosted customer is a small business or an MSP managing several clients. ComFlow supplies a dedicated inbound number for each client and routes messages to that client’s inbox. The client can publish the number or forward an existing line when closed or busy.
 
-A new customer can discover ComFlow, create and recover an account, pay once,
-choose a phone number, configure forwarding, place a test call, and see a
-processed voicemail without an operator changing application or provider state.
+Start with a monthly bundle, included minutes pooled across the buyer’s numbers, and a spending cap. Usage-only pricing remains an option to study. Determine rental, carrier minutes, processing, support and the cost of answering at the limit before setting a price. Top-ups require an explicit purchase. Define what callers hear at exhaustion and what happens to numbers at cancellation.
 
-The target is a verified first voicemail within 10 minutes for at least 80% of
-invite-beta customers. Support is allowed; invisible manual provisioning is not.
+| Next work | Evidence for a paid pilot |
+|---|---|
+| [Client number routing](https://github.com/Spillers-Technology/ComFlow/issues/25) | Two client DIDs, one direct and one forwarded call. Verify correct delivery and rejection of unmatched hosted destinations. |
+| [Allowance and cap](https://github.com/Spillers-Technology/ComFlow/issues/26) | One payment covers the first call. Concurrent calls, renewal and optional top-ups reconcile with the cap. |
+| [Pilot acceptance](https://github.com/Spillers-Technology/ComFlow/issues/27) | Record carrier costs, restore a usable inbox, cancel service and reconcile the number inventory. |
+
+Keep outbound scheduling, new AI providers and general PBX features outside this pilot. Self-hosted features remain available. Number portability, pricing and hosted enrollment require further evidence.
+
+## Historical implementation plan
+
+The milestones below record the earlier solo self-service design. PR #11 closed without merging. The prototype cleanup (#15), recovery (#16), MFA (#17), shutdown (#18), licensing (#19), subscription lifecycle (#20), SIP edge publication (#23) and 4.1.1 release candidate (#24) all merged. Reuse the implementation and verify the customer journey against the current scope above.
 
 ## What exists today
 
