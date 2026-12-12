@@ -11,6 +11,7 @@ import { usageRepository } from '../repositories/usageRepository.js'
 import { userRepository } from '../repositories/userRepository.js'
 import { BillingProvider, createBillingProvider } from '../providers/billing/index.js'
 import { EmailNotificationService } from './emailNotificationService.js'
+import { heldInboundWalletCents } from './inboundAllowanceService.js'
 import { SubscriptionService } from './subscriptionService.js'
 
 type BillingEmailSender = Pick<
@@ -43,18 +44,19 @@ export class BillingService {
   wallet(tenantId: string): Wallet {
     const billing = billingRepository.get(tenantId)
     const billedCents = usageRepository.totalBilledCents(tenantId)
+    const reservedCents = heldInboundWalletCents(tenantId)
     return {
       creditCents: billing.creditCents,
       billedCents,
-      balanceCents: billing.creditCents - billedCents,
+      reservedCents,
+      balanceCents: billing.creditCents - billedCents - reservedCents,
       plan: billing.plan,
       stripeCustomerId: billing.stripeCustomerId,
     }
   }
 
   balanceCents(tenantId: string): number {
-    const billing = billingRepository.get(tenantId)
-    return billing.creditCents - usageRepository.totalBilledCents(tenantId)
+    return this.wallet(tenantId).balanceCents
   }
 
   /**

@@ -187,6 +187,29 @@ db.exec(`
     created_at TEXT NOT NULL
   );
 
+  -- A hosted media adapter has to reserve a bounded call before answering.
+  -- The provider call ID remains unique even after the reservation is settled.
+  CREATE TABLE IF NOT EXISTS inbound_allowance_reservations (
+    provider_call_id TEXT PRIMARY KEY,
+    call_id TEXT NOT NULL UNIQUE REFERENCES calls(id),
+    tenant_id TEXT NOT NULL REFERENCES tenants(id),
+    called_number TEXT NOT NULL,
+    billing_period_start TEXT NOT NULL,
+    funding TEXT NOT NULL CHECK (funding IN ('included', 'wallet')),
+    max_seconds INTEGER NOT NULL CHECK (max_seconds > 0),
+    reserved_cents INTEGER NOT NULL CHECK (reserved_cents >= 0),
+    carrier_cents_per_minute REAL NOT NULL,
+    stt_cents REAL NOT NULL,
+    llm_cents REAL NOT NULL,
+    markup_bps INTEGER NOT NULL,
+    must_end_at TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('reserved','processing','completed','failed')),
+    actual_seconds INTEGER CHECK (actual_seconds BETWEEN 0 AND max_seconds),
+    billed_cents INTEGER NOT NULL DEFAULT 0 CHECK (billed_cents BETWEEN 0 AND reserved_cents)
+  );
+  CREATE INDEX IF NOT EXISTS idx_inbound_allowance_tenant_period
+    ON inbound_allowance_reservations (tenant_id, billing_period_start);
+
   -- Prepaid wallet per tenant. credit_cents is the running total funded via
   -- Stripe (top-ups); the available balance is credit_cents minus aggregated
   -- usage_events.billed_cents. Subscription lifecycle fields are added below

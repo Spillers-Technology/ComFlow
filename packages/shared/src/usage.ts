@@ -33,6 +33,18 @@ export const UsageSummarySchema = z.object({
   totalCarrierCents: z.number(),
   totalBilledCents: z.number(),
   limits: TenantLimitsSchema,
+  inboundAllowance: z.object({
+    periodStart: z.string(),
+    periodEnd: z.string(),
+    includedSeconds: z.number(),
+    usedIncludedSeconds: z.number(),
+    heldIncludedSeconds: z.number(),
+    numbers: z.array(z.object({
+      number: z.string(),
+      recordedSeconds: z.number(),
+      billedCents: z.number(),
+    })),
+  }).optional(),
 })
 
 export const UpdateTenantLimitsRequestSchema = z

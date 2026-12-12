@@ -5,6 +5,7 @@ import {
   RecordingCompleteWebhookInput,
 } from '../../../shared/src/index.js'
 import { config } from '../config.js'
+import { db } from '../db/client.js'
 import { createSilentWav } from '../lib/audio.js'
 import { HttpError } from '../lib/errors.js'
 import { assertTenantActive } from '../lib/tenantGuards.js'
@@ -12,7 +13,8 @@ import { callRepository } from '../repositories/callRepository.js'
 import { BillingService } from './billingService.js'
 import { EmailNotificationService } from './emailNotificationService.js'
 import { EngineService } from './engineService.js'
-import { MailboxService } from './mailboxService.js'
+import { InboundAllowanceService } from './inboundAllowanceService.js'
+import { MailboxService, requiresAttributedInbound } from './mailboxService.js'
 import { UsageService } from './usageService.js'
 
 function extensionForMimeType(mimeType: string): string {
@@ -23,6 +25,7 @@ function extensionForMimeType(mimeType: string): string {
 }
 
 export class CallIngestionService {
+  private readonly allowance = new InboundAllowanceService()
   constructor(
     private readonly engineService: EngineService,
     private readonly emailNotificationService: EmailNotificationService,
@@ -36,10 +39,17 @@ export class CallIngestionService {
     toNumber?: string | null
     accountLabel?: string | null
   }) {
+    if (requiresAttributedInbound()) {
+      throw new HttpError(503, 'Shared inbound requires attributed media and an allowance reservation.')
+    }
     const routing = this.mailboxService.resolveInbound(input)
     assertTenantActive(routing.tenantId)
     this.billingService.assertHasBalance(routing.tenantId)
     return routing
+  }
+
+  admitHostedInbound(input: InboundTelephonyWebhookInput) {
+    return this.allowance.reserve(input)
   }
 
   async createInboundCall(input: InboundTelephonyWebhookInput) {
@@ -80,6 +90,9 @@ export class CallIngestionService {
   }
 
   async processRecordingComplete(input: RecordingCompleteWebhookInput) {
+    if (requiresAttributedInbound()) {
+      throw new HttpError(503, 'Shared inbound requires attributed media and an allowance reservation.')
+    }
     const call = callRepository.getByTelephonyCallId(input.telephonyCallId)
     if (!call) {
       throw new HttpError(404, 'Call not found for telephony call id.')
@@ -90,9 +103,49 @@ export class CallIngestionService {
       this.billingService.assertHasBalance(tenantId)
     }
 
+    const processed = callRepository.applyProcessing(call.id, await this.prepareRecording(call.id, input))
+    if (tenantId) this.usageService.recordVoicemailProcessing(tenantId, call.id)
+    void this.notifyProcessedVoicemail(processed)
+    return processed
+  }
+
+  async processHostedRecordingComplete(input: RecordingCompleteWebhookInput) {
+    if (input.durationSeconds === 0 && (input.recordingBase64 || input.transcript || input.recordingUrl)) {
+      throw new HttpError(400, 'A zero-duration call cannot contain a voicemail.')
+    }
+    if (input.durationSeconds !== 0 && !input.recordingBase64) {
+      throw new HttpError(400, 'Hosted call completion requires the attributed recording.')
+    }
+    const { reservation, duplicate } = this.allowance.claim(input.telephonyCallId, input.durationSeconds)
+    const call = callRepository.getByTelephonyCallId(input.telephonyCallId)
+    if (!call) throw new HttpError(404, 'Call not found for telephony call id.')
+    if (duplicate) return { call: call, processed: call.recordingStatus === 'ready' }
+    if (input.durationSeconds === 0) {
+      db.transaction(() => this.allowance.settle(reservation, false)).immediate()
+      return { call, processed: false }
+    }
+
+    try {
+      const recording = await this.prepareRecording(call.id, input)
+      const processed = db.transaction(() => {
+        const saved = callRepository.applyProcessing(call.id, recording)
+        this.allowance.settle(reservation, true)
+        return saved
+      }).immediate()
+      void this.notifyProcessedVoicemail(processed)
+      return { call: processed, processed: true }
+    } catch (error) {
+      // Preserve the recorded carrier duration. The beta absorbs the AI cost of
+      // failed processing and does not retry an operation that may have run.
+      db.transaction(() => this.allowance.settle(reservation, false)).immediate()
+      throw error
+    }
+  }
+
+  private async prepareRecording(callId: string, input: RecordingCompleteWebhookInput) {
     const relativePath = path.join(
       'recordings',
-      `${call.id}.${extensionForMimeType(input.mimeType)}`
+      `${callId}.${extensionForMimeType(input.mimeType)}`
     )
     const absolutePath = path.join(config.dataDir, relativePath)
 
@@ -125,20 +178,16 @@ export class CallIngestionService {
       transcription.transcript
     )
 
-    const processed = callRepository.applyProcessing(call.id, {
+    return {
       transcript: transcription.transcript,
       rawTranscript: transcription.rawTranscript
         ? JSON.stringify(transcription.rawTranscript)
         : null,
       extracted,
-      recordingStatus: 'ready',
+      recordingStatus: 'ready' as const,
       recordingPath: relativePath,
       recordingMimeType: input.mimeType,
-    })
-
-    if (tenantId) this.usageService.recordVoicemailProcessing(tenantId, call.id)
-    void this.notifyProcessedVoicemail(processed)
-    return processed
+    }
   }
 
   private async notifyProcessedVoicemail(call: {

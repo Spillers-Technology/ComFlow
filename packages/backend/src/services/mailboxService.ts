@@ -16,6 +16,10 @@ import { tenantRepository } from '../repositories/tenantRepository.js'
 
 export type InboundRouting = { mailboxId: string; tenantId: string }
 
+export function requiresAttributedInbound(): boolean {
+  return config.selfRegistration.enabled || tenantRepository.hasMultipleTenants()
+}
+
 /**
  * Mailboxes are a first-class, tenant-owned entity. Inbound calls are routed to
  * one by the dialed DID or receiving SIP account (see {@link resolveInbound}),
@@ -83,7 +87,7 @@ export class MailboxService {
     toNumber?: string | null
     accountLabel?: string | null
   }): InboundRouting {
-    if (config.selfRegistration.enabled || tenantRepository.hasMultipleTenants()) {
+    if (requiresAttributedInbound()) {
       const route = input.toNumber && didRepository.activeMailboxRoute(input.toNumber)
       if (!route) throw new HttpError(404, 'No active inbound number is assigned.')
       return route

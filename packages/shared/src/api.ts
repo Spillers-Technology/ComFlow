@@ -37,6 +37,8 @@ export const InboundTelephonyWebhookSchema = z.object({
 
 export const RecordingCompleteWebhookSchema = z.object({
   telephonyCallId: z.string().trim().min(1),
+  // The authenticated hosted media adapter supplies carrier-connected seconds.
+  durationSeconds: z.number().int().nonnegative().optional(),
   recordingUrl: z.string().url().optional(),
   recordingBase64: z.string().optional(),
   mimeType: z.string().default('audio/wav'),

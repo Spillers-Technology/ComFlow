@@ -1,9 +1,11 @@
 import { UsageSummary, UsageType } from '../../../shared/src/index.js'
 import { config } from '../config.js'
+import { db } from '../db/client.js'
 import { billingRepository } from '../repositories/billingRepository.js'
 import { didRepository } from '../repositories/didRepository.js'
 import { tenantLimitsRepository } from '../repositories/tenantLimitsRepository.js'
 import { usageRepository } from '../repositories/usageRepository.js'
+import { currentInboundPeriod, inboundAllowanceSummary } from './inboundAllowanceService.js'
 
 function monthPrefix(date = new Date()): string {
   return date.toISOString().slice(0, 7)
@@ -81,8 +83,15 @@ export class UsageService {
       const tenantId = didRepository.tenantIdOf(did.number)
       if (!tenantId) continue
       const key = `didrental:${did.number}:${month}`
-      if (!billingRepository.markEventProcessed(key)) continue
-      this.record(tenantId, 'did_rental', 1, did.monthlyCents, did.number)
+      db.transaction(() => {
+        if (!billingRepository.markEventProcessed(key)) return
+        if (currentInboundPeriod(tenantId, date.getTime())) {
+          usageRepository.record({ tenantId, type: 'did_rental', quantity: 1,
+            unitCostCents: did.monthlyCents, billedCents: 0, callId: did.number })
+        } else {
+          this.record(tenantId, 'did_rental', 1, did.monthlyCents, did.number)
+        }
+      }).immediate()
     }
   }
 
@@ -109,6 +118,7 @@ export class UsageService {
 
     const totalCarrierCents = lines.reduce((s, l) => s + l.carrierCents, 0)
     const totalBilledCents = lines.reduce((s, l) => s + l.billedCents, 0)
-    return { month, lines, totalCarrierCents, totalBilledCents, limits }
+    return { month, lines, totalCarrierCents, totalBilledCents, limits,
+      inboundAllowance: inboundAllowanceSummary(tenantId, limits.includedMinutes) }
   }
 }

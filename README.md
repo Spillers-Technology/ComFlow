@@ -185,8 +185,24 @@ Open: `GET /api/health`, `POST /api/auth/{login,login/mfa,register}`,
 `POST /api/auth/{verify-email,resend-verification,forgot-password,reset-password}`,
 `GET /api/auth/me`,
 `GET /api/auth/providers`, `GET /api/auth/sso/{provider}/start`,
-`GET /api/auth/oidc/callback`, `POST /api/auth/saml/acs`,
-`POST /api/webhooks/telephony/{inbound,recording-complete}`.
+`GET /api/auth/oidc/callback`, `POST /api/auth/saml/acs`.
+
+The fake telephony adapter uses `POST /api/webhooks/telephony/{inbound,recording-complete}`.
+Shared installations require the private `COMFLOW_HOSTED_INBOUND_WEBHOOK_TOKEN`
+as a bearer token on both routes. Leave it unset until running an isolated
+adapter rehearsal. Shared baresip intake remains disabled while carrier call and
+recording attribution is validated.
+
+For hosted fixtures, a recognized active subscription admits voicemail from its
+included minutes even when its wallet is empty. The admission response includes
+`maxDurationSeconds` and `mustEndAt`. An adapter must enforce that end time on the
+same provider call. Send the same call ID, connected duration in seconds, and
+the attributed audio in `recording-complete`. A call that never connected can
+release its hold by reporting zero seconds without audio. After the allowance is
+used, a new call requires already funded wallet credit. ComFlow holds the maximum
+charge before admission and meters completion once. Missing completions keep
+their holds until reconciled. Review the billing period's usage and charges by
+number in **Billing & Usage**.
 
 The registration endpoints return `404` unless hosted self-registration is fully
 configured. Registration creates a local account, so it also requires local auth;

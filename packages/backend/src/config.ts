@@ -81,6 +81,8 @@ export const config = {
   staticDir: readOptionalEnv('COMFLOW_STATIC_DIR'),
   seedDemo: process.env.COMFLOW_SEED_DEMO !== 'false',
   telephony: {
+    // Private per-installation credential for the attributed hosted media adapter.
+    hostedWebhookToken: readOptionalEnv('COMFLOW_HOSTED_INBOUND_WEBHOOK_TOKEN'),
     // 'baresip' drives a real SIP UA (the SIP edge) over its ctrl_tcp interface.
     // 'fake' keeps the webhook-only path used for local dev and tests.
     mode: process.env.COMFLOW_TELEPHONY === 'baresip' ? 'baresip' : 'fake',

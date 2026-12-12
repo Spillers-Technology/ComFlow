@@ -10,6 +10,9 @@ per-version `docs/releases/` notes.
 
 ## [Unreleased]
 
+- Reserve included inbound voicemail seconds across a hosted subscription's numbers. Use prepaid wallet funds for new calls after those seconds run out and report usage by number.
+- Require an authenticated fixture adapter and an attributed recording for hosted intake. Shared baresip media stays disabled pending carrier acceptance.
+
 ## [4.1.1-rc.1] - 2026-12-05
 
 This release candidate is available through its versioned container tags. Test hosted upgrades against a copy of the database and keep public signup and carrier traffic disabled while checking existing platform owner assignments. Run a single scheduler during the upgrade.
