@@ -66,3 +66,5 @@ Acme users their groups allow.
 - Remove a DID: `DELETE /api/dids/<number>` (org-admin) — routing stops and the
   number is released at the provider.
 - Suspend the tenant: `PATCH /api/tenants/:id { "status": "suspended" }` (owner).
+
+Voicemail for a customer tenant is available in its authenticated inbox. The installation-wide voicemail email recipients serve only the primary operator tenant. Verify delivery boundaries before promising customer email notifications.
