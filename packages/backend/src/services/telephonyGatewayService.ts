@@ -8,6 +8,7 @@ import {
 } from '../providers/telephony/baresipControlClient.js'
 import { sipSettingsRepository } from '../repositories/sipSettingsRepository.js'
 import { AudioPromptService } from './audioPromptService.js'
+import { markRecordingOverlap, selectNewRecording } from './baresipRecordingMatcher.js'
 import { CallIngestionService } from './callIngestionService.js'
 import { ConcurrencyService } from './concurrencyService.js'
 
@@ -80,10 +81,14 @@ export class TelephonyGatewayService {
       toNumber: string | null
       tenantId: string
       startedAt: number
+      recordingsBefore: Set<string>
       timeout: NodeJS.Timeout | null
     }
   >()
   private readonly cancelPending = new Set<() => void>()
+  private readonly preparingInbound = new Set<string>()
+  private readonly activeRecordingCalls = new Set<string>()
+  private readonly ambiguousRecordingCalls = new Set<string>()
   private stopping = false
 
   constructor(
@@ -122,6 +127,9 @@ export class TelephonyGatewayService {
       this.concurrencyService.end(callId)
     }
     this.inbound.clear()
+    this.preparingInbound.clear()
+    this.activeRecordingCalls.clear()
+    this.ambiguousRecordingCalls.clear()
     this.client.stop()
   }
 
@@ -149,6 +157,7 @@ export class TelephonyGatewayService {
   }
 
   private async handleIncoming(callId: string, event: BaresipEvent) {
+    if (this.activeRecordingCalls.has(callId)) return
     const fromNumber = extractNumberFromUri(event.peeruri)
     // The called account's AOR carries the dialed DID in its user part; we use
     // it as the inbound routing key. Shared deployments require an active DID.
@@ -169,11 +178,24 @@ export class TelephonyGatewayService {
       await this.client.command(CMD.hangup).catch(() => undefined)
       return
     }
+    this.beginRecordingCall(callId)
+    this.preparingInbound.add(callId)
+    const recordingsBefore = await this.recordingSnapshot()
+    const stillRinging = this.preparingInbound.delete(callId)
+    if (!recordingsBefore || !stillRinging || this.stopping) {
+      this.endRecordingCall(callId)
+      this.concurrencyService.end(callId)
+      if (!stillRinging || this.stopping) return
+      console.warn('Rejected inbound call: baresip recording directory is unavailable')
+      await this.client.command(CMD.hangup).catch(() => undefined)
+      return
+    }
     this.inbound.set(callId, {
       fromNumber,
       toNumber,
       tenantId,
       startedAt: Date.now(),
+      recordingsBefore,
       timeout: null,
     })
 
@@ -181,6 +203,7 @@ export class TelephonyGatewayService {
       await this.client.command(CMD.accept)
     } catch (error) {
       this.inbound.delete(callId)
+      this.endRecordingCall(callId)
       this.concurrencyService.end(callId)
       console.warn(`Failed to accept inbound call: ${(error as Error).message}`)
       return
@@ -215,6 +238,7 @@ export class TelephonyGatewayService {
   }
 
   private async handleClosed(callId: string) {
+    if (this.preparingInbound.delete(callId)) return
     const tracked = this.inbound.get(callId)
     if (!tracked) return
     this.inbound.delete(callId)
@@ -230,10 +254,14 @@ export class TelephonyGatewayService {
         toNumber: tracked.toNumber ?? undefined,
       })
 
-      const recordingPath = await this.findRecordingSince(tracked.startedAt)
-      const recordingBase64 = recordingPath
-        ? (await fs.readFile(recordingPath)).toString('base64')
-        : undefined
+      const recordingPath = await this.findRecordingAfter(tracked.recordingsBefore)
+      const audio = recordingPath ? await fs.readFile(recordingPath) : null
+      // A second leg can arrive while either filesystem operation is pending.
+      if (!audio || !this.activeRecordingCalls.has(callId) || this.ambiguousRecordingCalls.has(callId)) {
+        console.warn('Skipped voicemail processing because the recording could not be attributed')
+        return
+      }
+      const recordingBase64 = audio.toString('base64')
 
       await this.callIngestionService.processRecordingComplete({
         telephonyCallId,
@@ -247,34 +275,42 @@ export class TelephonyGatewayService {
         `Failed to ingest inbound voicemail: ${(error as Error).message}`
       )
     } finally {
+      this.endRecordingCall(callId)
       this.concurrencyService.end(callId)
     }
   }
 
   /**
    * baresip's sndfile module auto-records each call into rawRecordingsDir.
-   * Correlate by picking the newest WAV created at/after the call start.
+   * Correlate only WAV files absent from the call's pre-answer snapshot. A
+   * shared directory and timestamp ordering cannot identify calls when legs
+   * overlap, so ambiguity fails closed instead of attaching another call's audio.
    */
-  private async findRecordingSince(startedAt: number): Promise<string | null> {
+  private async recordingSnapshot(): Promise<Set<string> | null> {
     try {
-      const entries = await fs.readdir(config.rawRecordingsDir)
-      let newest: { file: string; mtimeMs: number } | null = null
-
-      for (const entry of entries) {
-        if (!entry.toLowerCase().endsWith('.wav')) continue
-        const absolute = path.join(config.rawRecordingsDir, entry)
-        const stat = await fs.stat(absolute)
-        // Allow a small slack for clock differences between processes.
-        if (stat.mtimeMs + 2_000 < startedAt) continue
-        if (!newest || stat.mtimeMs > newest.mtimeMs) {
-          newest = { file: absolute, mtimeMs: stat.mtimeMs }
-        }
-      }
-
-      return newest?.file ?? null
+      const entries = await fs.readdir(config.rawRecordingsDir, { withFileTypes: true })
+      return new Set(entries
+        .filter(entry => entry.isFile() && entry.name.toLowerCase().endsWith('.wav'))
+        .map(entry => entry.name))
     } catch {
       return null
     }
+  }
+
+  private async findRecordingAfter(recordingsBefore: ReadonlySet<string>): Promise<string | null> {
+    const after = await this.recordingSnapshot()
+    if (!after) return null
+    const selected = selectNewRecording([...after], recordingsBefore)
+    return selected ? path.join(config.rawRecordingsDir, selected) : null
+  }
+
+  private beginRecordingCall(callId: string) {
+    markRecordingOverlap(this.activeRecordingCalls, this.ambiguousRecordingCalls, callId)
+  }
+
+  private endRecordingCall(callId: string) {
+    this.activeRecordingCalls.delete(callId)
+    this.ambiguousRecordingCalls.delete(callId)
   }
 
   /**
@@ -295,7 +331,13 @@ export class TelephonyGatewayService {
     if (!this.concurrencyService.tryBegin(request.tenantId, concurrencyKey)) {
       return { status: 'failed', providerCallId, recordingPath: null }
     }
-    const startedAt = Date.now()
+    this.beginRecordingCall(providerCallId)
+    const recordingsBefore = await this.recordingSnapshot()
+    if (!recordingsBefore || this.stopping) {
+      this.endRecordingCall(providerCallId)
+      this.concurrencyService.end(concurrencyKey)
+      return { status: 'failed', providerCallId, recordingPath: null }
+    }
     const outboundDialingDomain = getOutboundDialingDomain()
     const dialUri = outboundDialingDomain
       ? `sip:${request.toNumber}@${outboundDialingDomain}`
@@ -344,9 +386,13 @@ export class TelephonyGatewayService {
         /* already gone */
       }
 
-      const recordingPath = await this.findRecordingSince(startedAt)
+      const candidate = await this.findRecordingAfter(recordingsBefore)
+      const ambiguous = !this.activeRecordingCalls.has(providerCallId) || this.ambiguousRecordingCalls.has(providerCallId)
+      const recordingPath = ambiguous ? null : candidate
+      if (ambiguous) console.warn(`Dropped ambiguous baresip recording for overlapping call ${providerCallId}`)
       return { status: 'completed', providerCallId, recordingPath }
     } finally {
+      this.endRecordingCall(providerCallId)
       this.concurrencyService.end(concurrencyKey)
     }
   }

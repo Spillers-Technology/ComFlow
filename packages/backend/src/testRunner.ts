@@ -139,6 +139,18 @@ async function runTest(name: string, fn: () => Promise<void>) {
 }
 
 async function main() {
+  await runTest('baresip recording correlation fails closed for overlapping calls', async () => {
+    const { markRecordingOverlap, selectNewRecording } = await import('./services/baresipRecordingMatcher.js')
+    const active = new Set<string>()
+    const ambiguous = new Set<string>()
+    markRecordingOverlap(active, ambiguous, 'call-a')
+    assert.equal(selectNewRecording(['old.wav', 'call-a.wav'], new Set(['old.wav'])), 'call-a.wav')
+    markRecordingOverlap(active, ambiguous, 'call-b')
+    assert.deepEqual([...ambiguous].sort(), ['call-a', 'call-b'])
+    assert.equal(selectNewRecording(['call-a.wav', 'call-b.wav'], new Set()), null)
+    assert.equal(selectNewRecording(['old.wav'], new Set(['old.wav'])), null)
+  })
+
   await runTest('owner accounts and role grants require the platform owner', async () => {
     const { assertCanManageUser } = await import('./lib/userGuards.js')
     const admin = { role: 'admin' } as const
