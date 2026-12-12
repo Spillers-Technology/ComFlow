@@ -370,7 +370,7 @@ export class SubscriptionService {
       }
       case 'subscription_payment_failed': {
         if (rejectIfStale(event.subscriptionId)) return
-        if (rejectOlderPeriod(event.currentPeriodStart)) return
+        if (rejectOlderPeriod(event.subscriptionId, event.currentPeriodStart)) return
         const gracePeriodEnd = graceUntil(event.status, event.currentPeriodEnd)
         billingRepository.markSubscriptionPaymentFailed(tenantId, {
           subscriptionId: event.subscriptionId,
