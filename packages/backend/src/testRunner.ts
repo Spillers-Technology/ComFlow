@@ -1504,6 +1504,9 @@ async function main() {
           () => billing.assertCanProvisionDid(tenantId),
           /balance exhausted/i
         )
+        await billing.subscriptions.cancelAtPeriodEnd(tenantId, 'test-admin')
+        assert.equal(billing.subscriptions.status(tenantId).cancelAtPeriodEnd, true)
+        assert.equal(billing.subscriptions.isUsable(tenantId), false)
       } finally {
         config.billing.enforced = previousEnforced
       }

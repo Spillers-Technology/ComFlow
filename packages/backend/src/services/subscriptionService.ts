@@ -402,8 +402,8 @@ export class SubscriptionService {
   /** Schedule cancellation for the end of the current billing period; service keeps running until then. */
   async cancelAtPeriodEnd(tenantId: string, actor: string): Promise<void> {
     const billing = billingRepository.get(tenantId)
-    if (!billing.subscriptionId || !isUsable(billing)) {
-      throw new HttpError(404, 'No active subscription to cancel.')
+    if (!billing.subscriptionId || billing.subscriptionStatus === 'canceled') {
+      throw new HttpError(404, 'No current subscription to cancel.')
     }
     await this.provider.cancelSubscription({
       subscriptionId: billing.subscriptionId,

@@ -91,7 +91,7 @@ export function RegisterPage() {
                 Create your ComFlow account
               </Typography>
               <Typography color="text.secondary" sx={{ mt: 0.5 }}>
-                Set up your team, fund the prepaid wallet, and choose a phone
+                Set up your team, choose your billing option, and choose a phone
                 number without waiting for an operator.
               </Typography>
             </Box>

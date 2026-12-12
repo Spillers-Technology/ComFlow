@@ -10,9 +10,15 @@ Start with a monthly bundle, included minutes pooled across the buyer’s number
 |---|---|
 | [Client number routing](https://github.com/Spillers-Technology/ComFlow/issues/25) | Two client DIDs, one direct and one forwarded call. Verify correct delivery and rejection of unmatched hosted destinations. |
 | [Allowance and cap](https://github.com/Spillers-Technology/ComFlow/issues/26) | One payment covers the first call. Concurrent calls, renewal and optional top-ups reconcile with the cap. |
-| [Pilot acceptance](https://github.com/Spillers-Technology/ComFlow/issues/27) | Record carrier costs, restore a usable inbox, cancel service and reconcile the number inventory. |
+| [Pilot acceptance](https://github.com/Spillers-Technology/ComFlow/issues/27) | A fresh customer signs up, verifies email, pays once, provisions a number and receives a call unaided. They cancel from Billing, see when service ends, and get no renewal. Reconcile final carrier inventory, costs and data handling. |
 
 Keep outbound scheduling, new AI providers and general PBX features outside this pilot. Self-hosted features remain available. Number portability, pricing and hosted enrollment require further evidence.
+
+### Public beta and paid activation
+
+HomeLab_ac serves the hosted app at `com.spillerstech.us`. The public product page describes the pilot. A public registration beta may precede paid activation once two independent tenant accounts demonstrate isolation for inboxes, audio, transcripts, notifications and account administration. Bound signup abuse and verify recovery. Before offering account creation alone, demonstrate that new accounts cannot incur carrier, payment or AI costs. Explain beta limitations before registration.
+
+Paid activation adds checkout, number assignment and a real inbound call. General availability requires the complete unaided signup and cancellation journeys in issue #27, including the end of the paid period and carrier reconciliation.
 
 ## Historical implementation plan
 
@@ -30,8 +36,8 @@ The v4.0.0 application already implements the shape of the journey:
 - the inbound SIP-to-recording-to-transcription-to-inbox product loop.
 
 That is application evidence, not hosted-service evidence. The current automated
-tests use fake providers. Public signup should remain closed until real Stripe,
-real SIP, recovery, restore, and abuse controls pass the gates below.
+tests use fake providers. The earlier combined signup and service launch called for real Stripe,
+real SIP, recovery, restore and abuse-control evidence.
 
 The draft `subscriptions-mfa-sip-edge` work contains useful pieces—subscription
 lifecycle, password reset, TOTP, operator support controls, and outbound
@@ -244,7 +250,7 @@ operator can sustain support. Otherwise remain invite-only.
 | Tenant boundary | Cross-tenant adversarial tests for all sensitive artifacts | Any recording, transcript, metadata, key, export, or notification crosses tenants |
 | Data recovery | Timed restore of database and media followed by a real call | Restore is untested, inconsistent, or incompatible with the release schema |
 | Abuse/cost | Edge, payment, provider, tenant, and alert controls tested together | One ordinary signup can create unbounded or undetected provider spend |
-| Human journey | Invite user reaches first processed voicemail unaided | Routine setup depends on operator mutation or misleading forwarding guidance |
+| Customer lifecycle | From the public product page, a fresh customer completes signup through first voicemail and cancellation in the browser. Verify the effective end, final invoice and DID disposition after period rollover. | Either journey requires operator action, the subscription renews after cancellation, or carrier charges continue unexpectedly |
 | Trust | License/copy decision plus privacy, terms, support, security, retention | Public claims exceed the actual service or customer data has no lifecycle |
 
 ## Metrics that decide whether to continue
