@@ -1280,6 +1280,8 @@ async function main() {
     const { tenantRepository } = await import('./repositories/tenantRepository.js')
     const { UsageService } = await import('./services/usageService.js')
     const { FakeBillingProvider } = await import('./providers/billing/fake.js')
+    const { ensurePrimaryTenant } = await getModules()
+    ensurePrimaryTenant(config.defaultTenant)
     const customer = tenantRepository.create({ name: 'Hosted fixture', slug: 'hosted-fixture' })
     const billing = new BillingService(new FakeBillingProvider())
     await billing.handleWebhook(JSON.stringify({ id: 'hosted-first-invoice', type: 'subscription_active',
