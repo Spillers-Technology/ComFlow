@@ -10,6 +10,9 @@ per-version `docs/releases/` notes.
 
 ## [Unreleased]
 
+- Refresh the XML parser, MCP HTTP dependencies, validation and workspace tooling after the 4.1.1-rc.2 review.
+- Upgrade Nodemailer to 10.6.7 and use its bundled types. Check notification addresses before enabling email. Separate recipients with commas and use one mailbox per address. Verify delivery to a test inbox before sending customer notifications.
+
 ## [4.1.1-rc.2] - 2026-12-15
 
 This candidate is for isolated testing. The stable release remains 4.1.0. Back up the database before upgrading and test against a copy. Keep public signup, live billing and carrier traffic disabled. Run one scheduler. Restore the original database snapshot and release image together if the trial fails.
