@@ -129,6 +129,10 @@ npm run seed          # optional demo data
 npm run dev           # backend (:3001) + frontend (:5173)
 ```
 
+The frontend listens at http://127.0.0.1:5173 on the host. Compose publishes
+the same loopback address. See the [Vite security review](docs/security/CVE-2026-140097.md)
+for upgrade checks and instructions for refreshing cached dependencies.
+
 Or the dev stack in Docker (`fake` telephony by default):
 
 ```bash

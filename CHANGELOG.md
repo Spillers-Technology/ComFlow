@@ -10,6 +10,7 @@ per-version `docs/releases/` notes.
 
 ## [Unreleased]
 
+- Patch Vite to 7.3.8 for CVE-2026-140097 and limit frontend development access to host loopback, including Docker Compose.
 - Reserve included inbound voicemail seconds across a hosted subscription's numbers. Use prepaid wallet funds for new calls after those seconds run out and report usage by number.
 - Require an authenticated fixture adapter and an attributed recording for hosted intake. Shared baresip media stays disabled pending carrier acceptance.
 

@@ -29,11 +29,11 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    command: npm run dev:frontend
+    command: npm run dev --workspace @comflow/frontend -- --host 0.0.0.0
     depends_on:
       - backend
     ports:
-      - "5173:5173"
+      - "127.0.0.1:5173:5173"
     volumes:
       - .:/app
       - /app/node_modules
