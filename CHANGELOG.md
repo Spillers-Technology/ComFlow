@@ -10,9 +10,22 @@ per-version `docs/releases/` notes.
 
 ## [Unreleased]
 
+## [4.1.1-rc.2] - 2026-12-15
+
+This candidate is for isolated testing. The stable release remains 4.1.0. Back up the database before upgrading and test against a copy. Keep public signup, live billing and carrier traffic disabled. Run one scheduler. Restore the original database snapshot and release image together if the trial fails.
+
+### Changes since rc.1
+
+- Run the development and release images on Node 22 and include the MCP workspace manifest during dependency installation. Rebuild images and refresh cached dependency volumes to replace native SQLite bindings.
+- Refresh React Router, Express, the MCP SDK and Nodemailer within their existing major versions.
+- Add customer number routing and subscription controls. Restrict platform settings to owners and validate inbound webhook input.
 - Patch Vite to 7.3.8 for CVE-2026-140097 and limit frontend development access to host loopback, including Docker Compose.
 - Reserve included inbound voicemail seconds across a hosted subscription's numbers. Use prepaid wallet funds for new calls after those seconds run out and report usage by number.
 - Require an authenticated fixture adapter and an attributed recording for hosted intake. Shared baresip media stays disabled pending carrier acceptance.
+
+### Before production use
+
+Verify tenant separation, owner assignments, inbound attribution, cancellation through renewal and final billing reconciliation. Complete the [hosted pilot acceptance checks](docs/roadmaps/hosted-self-service.md) before connecting live services. Validate startup, sign-in, notification delivery and graceful shutdown in the published image.
 
 ## [4.1.1-rc.1] - 2026-12-05
 

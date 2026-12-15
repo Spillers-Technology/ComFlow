@@ -1,6 +1,6 @@
 # Production image: builds shared + backend + frontend, then ships a single
 # container where the Express backend serves the built SPA on $PORT.
-FROM node:20-bookworm-slim AS build
+FROM node:22.24.0-bookworm-slim AS build
 WORKDIR /app
 
 # Install workspace deps from lockfile (layer cached on manifest changes only).
@@ -8,12 +8,13 @@ COPY package.json package-lock.json ./
 COPY packages/backend/package.json packages/backend/
 COPY packages/frontend/package.json packages/frontend/
 COPY packages/shared/package.json packages/shared/
+COPY packages/mcp/package.json packages/mcp/
 RUN npm ci
 
 COPY . .
 RUN npm run build
 
-FROM node:20-bookworm-slim
+FROM node:22.24.0-bookworm-slim
 # Links the GHCR package to the repo so Actions (GITHUB_TOKEN) can publish it.
 LABEL org.opencontainers.image.source="https://github.com/Spillers-Technology/ComFlow"
 LABEL org.opencontainers.image.description="ComFlow — voicemail regulator"
